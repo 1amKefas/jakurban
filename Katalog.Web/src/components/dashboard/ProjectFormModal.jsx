@@ -4,6 +4,7 @@ import { createDefaultUnitForm } from '../../constants/defaultData';
 import { getStatusColor } from '../../utils/formatters';
 import { apiService, parseSmartRupiahNumber, resolveExactMapUrls } from '../../services/api';
 import { RichTextContent } from '../../views/PropertyDetail';
+import { L, translateJakartaRegion, translateStatus } from '../../utils/i18n';
 
 export const JAKARTA_REGIONS = {
   'Jakarta Pusat': [
@@ -170,7 +171,7 @@ function PhotoManagerCard(props) {
           type="button"
           class="remove-media-btn"
           onClick={props.onRemove}
-          title="Hapus Foto"
+          title={L('Hapus Foto', 'Delete Photo')}
         >
           <ModalIcon.Close />
         </button>
@@ -182,14 +183,14 @@ function PhotoManagerCard(props) {
           class="photo-ctrl-btn arrow-btn"
           disabled={props.index === 0}
           onClick={props.onMoveLeft}
-          title="Geser ke Kiri"
-          aria-label="Geser ke Kiri"
+          title={L('Geser ke Kiri', 'Move Left')}
+          aria-label={L('Geser ke Kiri', 'Move Left')}
         >
           <ModalIcon.ArrowLeft />
         </button>
         <Show
           when={props.index !== 0}
-          fallback={<span class="cover-active-label">Utama</span>}
+          fallback={<span class="cover-active-label">{L('Utama', 'Primary')}</span>}
         >
           <button
             type="button"
@@ -205,8 +206,8 @@ function PhotoManagerCard(props) {
           class="photo-ctrl-btn arrow-btn"
           disabled={props.index === props.total - 1}
           onClick={props.onMoveRight}
-          title="Geser ke Kanan"
-          aria-label="Geser ke Kanan"
+          title={L('Geser ke Kanan', 'Move Right')}
+          aria-label={L('Geser ke Kanan', 'Move Right')}
         >
           <ModalIcon.ArrowRight />
         </button>
@@ -303,7 +304,7 @@ function RichDescriptionEditor(props) {
           class={`rich-tool-btn preview-toggle ${showPreview() ? 'active' : ''}`}
           onClick={() => setShowPreview((prev) => !prev)}
         >
-          {showPreview() ? 'Mode Edit' : 'Lihat Preview'}
+          {showPreview() ? L('Mode Edit', 'Edit Mode') : L('Lihat Preview', 'Preview')}
         </button>
       </div>
 
@@ -642,26 +643,33 @@ export default function ProjectFormModal(props) {
         <div class="modal-dialog modal-lg" onClick={(e) => e.stopPropagation()}>
           <div class="modal-header">
             <div>
-              <h2>{props.isEditing ? 'Edit Project Properti' : 'Tambah Project Baru'}</h2>
+              <h2>
+                {props.isEditing
+                  ? L('Edit Project Properti', 'Edit Property Project')
+                  : L('Tambah Project Baru', 'Add New Project')}
+              </h2>
               <p class="modal-subtitle">
-                Atur informasi proyek, pilih Kecamatan, urutkan foto cover, dan assign foto ke unit.
+                {L(
+                  'Atur informasi proyek, pilih Kecamatan, urutkan foto cover, dan assign foto ke unit.',
+                  'Configure project details, district location, cover photo order, and assign photos to units.'
+                )}
               </p>
             </div>
-            <button type="button" class="btn-close" onClick={props.onClose} aria-label="Tutup Modal">
+            <button type="button" class="btn-close" onClick={props.onClose} aria-label={L('Tutup Modal', 'Close Modal')}>
               <ModalIcon.Close />
             </button>
           </div>
 
           <form onSubmit={handleModalSubmit} class="modal-body scrollable-body">
-            {/* SECTION 1: INFORMASI & LOKASI KECAMATAN PROJECT */}
+            {/* SECTION 1 */}
             <div class="form-section">
-              <h3 class="section-heading">1. Informasi & Lokasi Proyek / Cluster</h3>
+              <h3 class="section-heading">{L('1. Informasi & Lokasi Proyek / Cluster', '1. Project / Cluster Info & Location')}</h3>
               <div class="form-grid">
                 <div class="input-group col-span-2">
-                  <label>Nama Proyek / Cluster *</label>
+                  <label>{L('Nama Proyek / Cluster *', 'Project / Cluster Name *')}</label>
                   <input
                     type="text"
-                    placeholder="Cth: Cluster Emerald Residence"
+                    placeholder={L('Cth: Cluster Emerald Residence', 'e.g. Cluster Emerald Residence')}
                     value={props.projectForm.name}
                     onInput={handleProjectInput('name')}
                     required
@@ -669,30 +677,32 @@ export default function ProjectFormModal(props) {
                 </div>
 
                 <div class="input-group col-span-2">
-                  <label>Pilih Lokasi</label>
+                  <label>{L('Pilih Lokasi', 'Select Location')}</label>
                   <div class="location-cascade-grid two-cols">
                     <div class="input-group">
-                      <span class="sub-label">1. Kota / Kab. Administrasi</span>
+                      <span class="sub-label">{L('1. Kota / Kab. Administrasi', '1. Administrative City / Region')}</span>
                       <select value={selectedKota()} onChange={handleKotaChange}>
-                        <option value="">-- Pilih Kota / Kabupaten --</option>
+                        <option value="">{L('-- Pilih Kota / Kabupaten --', '-- Select City / Region --')}</option>
                         <For each={KOTA_LIST}>
-                          {(kota) => <option value={kota}>{kota}</option>}
+                          {(kota) => <option value={kota}>{translateJakartaRegion(kota)}</option>}
                         </For>
                       </select>
                     </div>
 
                     <div class="input-group">
-                      <span class="sub-label">2. Kecamatan</span>
+                      <span class="sub-label">{L('2. Kecamatan', '2. Sub-district')}</span>
                       <select
                         value={selectedKecamatan()}
                         onChange={handleKecamatanChange}
                         disabled={!selectedKota()}
                       >
                         <option value="">
-                          {selectedKota() ? '-- Pilih Kecamatan --' : 'Pilih Kota dulu'}
+                          {selectedKota()
+                            ? L('-- Pilih Kecamatan --', '-- Select Sub-district --')
+                            : L('Pilih Kota dulu', 'Select City first')}
                         </option>
                         <For each={kecamatanList()}>
-                          {(kec) => <option value={kec}>Kec. {kec}</option>}
+                          {(kec) => <option value={kec}>{L(`Kec. ${kec}`, kec)}</option>}
                         </For>
                       </select>
                     </div>
@@ -702,11 +712,11 @@ export default function ProjectFormModal(props) {
                 <div class="input-group col-span-2">
                   <label class="label-with-icon">
                     <ModalIcon.MapPin />
-                    <span>Lokasi Proyek*</span>
+                    <span>{L('Lokasi Proyek *', 'Project Location *')}</span>
                   </label>
                   <input
                     type="text"
-                    placeholder="Kec. ..., Jakarta ..."
+                    placeholder={L('Kec. ..., Jakarta ...', 'Sub-district, Jakarta ...')}
                     value={props.projectForm.location}
                     onInput={handleProjectInput('location')}
                     required
@@ -716,16 +726,19 @@ export default function ProjectFormModal(props) {
                 <div class="input-group col-span-2">
                   <label class="label-with-icon">
                     <ModalIcon.MapPin />
-                    <span>Link Lokasi</span>
+                    <span>{L('Link Lokasi', 'Exact Map Link / Coordinates')}</span>
                   </label>
                   <input
                     type="text"
-                    placeholder='Link Google Maps, atau koordinat (-6.2146, 106.8451)'
+                    placeholder={L('Link Google Maps, atau koordinat (-6.2146, 106.8451)', 'Google Maps link or coordinates (-6.2146, 106.8451)')}
                     value={props.projectForm.exactLocation || ''}
                     onInput={handleProjectInput('exactLocation')}
                   />
                   <span class="text-xs text-muted">
-                    Opsional: Buka Google Maps &rarr; Bagikan (Share) &rarr; Sematkan Peta, lalu tempel di sini untuk menampilkan titik lokasi persis.
+                    {L(
+                      'Opsional: Buka Google Maps → Bagikan (Share) → Sematkan Peta, lalu tempel di sini untuk menampilkan titik lokasi persis.',
+                      'Optional: Open Google Maps → Share → Embed a map, then paste here to show the exact pin.'
+                    )}
                   </span>
 
                   <Show when={(props.projectForm.exactLocation || '').trim()}>
@@ -741,10 +754,13 @@ export default function ProjectFormModal(props) {
                 </div>
 
                 <div class="input-group col-span-2">
-                  <label>Deskripsi Project & Fasilitas Kawasan</label>
+                  <label>{L('Deskripsi Project & Fasilitas Kawasan', 'Project Description & Area Facilities')}</label>
                   <RichDescriptionEditor
                     rows={8}
-                    placeholder="Fasilitas keamanan 24 jam, clubhouse, dekat akses tol, atau tautan brosur..."
+                    placeholder={L(
+                      'Fasilitas keamanan 24 jam, clubhouse, dekat akses tol, atau tautan brosur...',
+                      '24-hour security, clubhouse, toll road access, or brochure link...'
+                    )}
                     value={props.projectForm.description}
                     onChange={(val) => props.setProjectForm('description', val)}
                   />
@@ -752,30 +768,30 @@ export default function ProjectFormModal(props) {
               </div>
             </div>
 
-            {/* SECTION 2: GALERI FOTO, RE-ARRANGE FOTO COVER, & ASSIGN KE UNIT */}
+            {/* SECTION 2 */}
             <div class="form-section">
               <h3 class="section-heading">
-                2. Galeri Foto Proyek (Atur Cover & Assign foto ke Unit)
+                {L('2. Galeri Foto Proyek (Atur Cover & Assign foto ke Unit)', '2. Project Photo Gallery (Set Cover & Assign to Units)')}
               </h3>
               <p class="text-xs text-muted section-subhint">
-                Foto urutan #1 otomatis menjadi <strong>Cover Utama</strong>. 
+                {L('Foto urutan #1 otomatis menjadi', 'Photo #1 automatically becomes the')} <strong>{L('Cover Utama', 'Main Cover')}</strong>.
               </p>
 
               <div class="form-grid">
                 <div class="media-box col-span-2">
                   <label class="media-label label-with-icon">
                     <ModalIcon.Camera />
-                    <span>Foto Project ({props.projectForm.photos.length})</span>
+                    <span>{L('Foto Project', 'Project Photos')} ({props.projectForm.photos.length})</span>
                   </label>
                   <div class="media-input-row">
                     <input
                       type="url"
-                      placeholder="Tempel URL foto..."
+                      placeholder={L('Tempel URL foto...', 'Paste photo URL...')}
                       value={photoUrlInput()}
                       onInput={(e) => setPhotoUrlInput(e.currentTarget.value)}
                     />
                     <button type="button" class="btn-secondary" onClick={handleAddPhotoUrl}>
-                      + Link Foto
+                      + {L('Link Foto', 'Add URL')}
                     </button>
                   </div>
                   <label class="upload-dropzone label-with-icon-center">
@@ -790,8 +806,8 @@ export default function ProjectFormModal(props) {
                     <ModalIcon.Upload />
                     <span>
                       {isUploadingPhoto()
-                        ? 'Mengunggah foto...'
-                        : 'Pilih Beberapa File Foto dari Perangkat'}
+                        ? L('Mengunggah foto...', 'Uploading photos...')
+                        : L('Pilih Beberapa File Foto dari Perangkat', 'Select Multiple Photo Files from Device')}
                     </span>
                   </label>
 
@@ -810,7 +826,7 @@ export default function ProjectFormModal(props) {
                               index={idx()}
                               total={props.projectForm.photos.length}
                               coverLabel="COVER CARD"
-                              altPrefix="Foto"
+                              altPrefix="Photo"
                               onRemove={() =>
                                 props.setProjectForm('photos', removeAtIndex(props.projectForm.photos, idx()))
                               }
@@ -837,13 +853,13 @@ export default function ProjectFormModal(props) {
                                     }}
                                   >
                                     <option value="">
-                                      Assign ke Unit ({assignedUnitsCount()} terpilih)
+                                      {L(`Assign ke Unit (${assignedUnitsCount()} terpilih)`, `Assign to Unit (${assignedUnitsCount()} selected)`)}
                                     </option>
-                                    <option value="ALL">Semua Unit</option>
+                                    <option value="ALL">{L('Semua Unit', 'All Units')}</option>
                                     <For each={props.projectForm.units}>
                                       {(u, uIdx) => (
                                         <option value={uIdx()}>
-                                          {(u.photos || []).includes(photo) ? '[Terpilih] ' : ''}
+                                          {(u.photos || []).includes(photo) ? L('[Terpilih] ', '[Selected] ') : ''}
                                           {u.name}
                                         </option>
                                       )}
@@ -861,15 +877,15 @@ export default function ProjectFormModal(props) {
               </div>
             </div>
 
-            {/* SECTION 3: DAFTAR UNIT DI DALAM PROJECT */}
+            {/* SECTION 3 */}
             <div class="form-section">
               <div class="section-header-inline">
                 <div>
                   <h3 class="section-heading no-margin">
-                    3. Daftar Unit di proyek Ini ({props.projectForm.units.length})
+                    {L('3. Daftar Unit di Proyek Ini', '3. Unit Types in This Project')} ({props.projectForm.units.length})
                   </h3>
                   <span class="text-xs text-muted">
-                    Masukkan harga unit dalam angka digit penuh (contoh: 900000000).
+                    {L('Masukkan harga unit dalam angka digit penuh (contoh: 900000000).', 'Enter unit price in full digits (e.g. 900000000).')}
                   </span>
                 </div>
                 <Show when={!props.showUnitForm}>
@@ -881,7 +897,7 @@ export default function ProjectFormModal(props) {
                       props.setShowUnitForm(true);
                     }}
                   >
-                    + Tambah Unit
+                    + {L('Tambah Unit', 'Add Unit')}
                   </button>
                 </Show>
               </div>
@@ -890,99 +906,79 @@ export default function ProjectFormModal(props) {
                 <div class="unit-subform">
                   <div class="unit-subform-header">
                     <strong>
-                      {editingUnitIndex() !== null ? 'Edit Unit & Galeri Unit' : 'Tambah Unit Baru ke Project'}
+                      {editingUnitIndex() !== null
+                        ? L('Edit Unit & Galeri Unit', 'Edit Unit & Unit Gallery')
+                        : L('Tambah Unit Baru ke Project', 'Add New Unit to Project')}
                     </strong>
                     <button type="button" class="btn-text" onClick={resetUnitDraft}>
-                      Tutup
+                      {L('Tutup', 'Close')}
                     </button>
                   </div>
 
                   <div class="form-grid">
                     <div class="input-group">
-                      <label>Nama Unit / Tipe Rumah *</label>
+                      <label>{L('Nama Unit / Tipe Rumah *', 'Unit Name / Home Type *')}</label>
                       <input
                         type="text"
-                        placeholder="Cth: Tipe Magnolia 45/90"
+                        placeholder={L('Cth: Tipe Magnolia 45/90', 'e.g. Type Magnolia 45/90')}
                         value={unitDraft.name}
                         onInput={handleUnitInput('name')}
                       />
                     </div>
 
                     <div class="input-group">
-                      <label>Harga Unit (Angka Digit Murni) *</label>
+                      <label>{L('Harga Unit (Angka Digit Murni) *', 'Unit Price (Full Digits, IDR) *')}</label>
                       <input
                         type="text"
                         inputMode="numeric"
-                        placeholder="Cth: 900000000 atau 1200000000"
+                        placeholder={L('Cth: 900000000 atau 1200000000', 'e.g. 900000000 or 1200000000')}
                         value={unitDraft.price}
                         onInput={handleUnitInput('price')}
                       />
                     </div>
 
                     <div class="input-group">
-                      <label>Luas Tanah (m²)</label>
-                      <input
-                        type="number"
-                        placeholder="90"
-                        value={unitDraft.landArea}
-                        onInput={handleUnitInput('landArea')}
-                      />
+                      <label>{L('Luas Tanah (m²)', 'Land Area (m²)')}</label>
+                      <input type="number" placeholder="90" value={unitDraft.landArea} onInput={handleUnitInput('landArea')} />
                     </div>
 
                     <div class="input-group">
-                      <label>Luas Bangunan (m²)</label>
-                      <input
-                        type="number"
-                        placeholder="45"
-                        value={unitDraft.buildArea}
-                        onInput={handleUnitInput('buildArea')}
-                      />
+                      <label>{L('Luas Bangunan (m²)', 'Building Area (m²)')}</label>
+                      <input type="number" placeholder="45" value={unitDraft.buildArea} onInput={handleUnitInput('buildArea')} />
                     </div>
 
                     <div class="input-group">
-                      <label>Kamar Tidur (KT)</label>
-                      <input
-                        type="number"
-                        min="0"
-                        value={unitDraft.beds}
-                        onInput={handleUnitInput('beds')}
-                      />
+                      <label>{L('Kamar Tidur (KT)', 'Bedrooms (BR)')}</label>
+                      <input type="number" min="0" value={unitDraft.beds} onInput={handleUnitInput('beds')} />
                     </div>
 
                     <div class="input-group">
-                      <label>Kamar Mandi (KM)</label>
-                      <input
-                        type="number"
-                        min="0"
-                        value={unitDraft.baths}
-                        onInput={handleUnitInput('baths')}
-                      />
+                      <label>{L('Kamar Mandi (KM)', 'Bathrooms (BA)')}</label>
+                      <input type="number" min="0" value={unitDraft.baths} onInput={handleUnitInput('baths')} />
                     </div>
 
                     <div class="input-group">
-                      <label>Carport (Mobil)</label>
-                      <input
-                        type="number"
-                        min="0"
-                        value={unitDraft.carport ?? 1}
-                        onInput={handleUnitInput('carport')}
-                      />
+                      <label>{L('Carport (Mobil)', 'Carport (Cars)')}</label>
+                      <input type="number" min="0" value={unitDraft.carport ?? 0} onInput={handleUnitInput('carport')} />
                     </div>
 
                     <div class="input-group">
-                      <label>Status Ketersediaan Unit</label>
+                      <label>{L('Status Ketersediaan Unit', 'Unit Availability Status')}</label>
                       <select value={unitDraft.status} onChange={handleUnitInput('status')}>
-                        <option value="Tersedia">Tersedia</option>
-                        <option value="Booking">Booking</option>
-                        <option value="Sold">Sold (Terjual)</option>
+                        <option value="Tersedia">{L('Tersedia', 'Available')}</option>
+                        <option value="Booking">{L('Booking', 'Reserved')}</option>
+                        <option value="Sold">{L('Sold (Terjual)', 'Sold Out')}</option>
                       </select>
                     </div>
 
                     <div class="input-group col-span-2">
-                      <label>Deskripsi Spesifik Unit</label>
+                      <label>{L('Deskripsi Spesifik Unit', 'Unit-Specific Description')}</label>
                       <RichDescriptionEditor
                         rows={5}
-                        placeholder="Smart door lock, carport 2 mobil, spesifikasi bangunan, atau link tur virtual..."
+                        placeholder={L(
+                          'Smart door lock, carport 2 mobil, spesifikasi bangunan, atau link tur virtual...',
+                          'Smart door lock, building specs, layout highlights, or virtual tour link...'
+                        )}
                         value={unitDraft.description}
                         onChange={(val) => setUnitDraft('description', val)}
                       />
@@ -990,14 +986,20 @@ export default function ProjectFormModal(props) {
 
                     <div class="input-group col-span-2 unit-photo-picker-box">
                       <label>
-                        Foto Unit Ini ({(unitDraft.photos || []).length} dipilih) — Klik foto dari Galeri Project di bawah atau upload baru:
+                        {L(
+                          `Foto Unit Ini (${(unitDraft.photos || []).length} dipilih) — Klik foto dari Galeri Project di bawah atau upload baru:`,
+                          `Unit Photos (${(unitDraft.photos || []).length} selected) — Pick from Project Gallery below or upload new:`
+                        )}
                       </label>
 
                       <Show
                         when={props.projectForm.photos.length > 0}
                         fallback={
                           <span class="text-xs text-muted">
-                            Belum ada foto di Galeri Project. Anda bisa upload langsung foto unit di bawah.
+                            {L(
+                              'Belum ada foto di Galeri Project. Anda bisa upload langsung foto unit di bawah.',
+                              'No photos in Project Gallery yet. You can upload unit photos directly below.'
+                            )}
                           </span>
                         }
                       >
@@ -1010,11 +1012,10 @@ export default function ProjectFormModal(props) {
                                   type="button"
                                   class={`unit-selectable-thumb ${isSelected() ? 'selected' : ''}`}
                                   onClick={() => togglePhotoInUnitDraft(projPhoto)}
-                                  title="Klik untuk assign / lepas foto ini dari unit"
                                 >
-                                  <img src={projPhoto} alt={`Project Foto ${pIdx() + 1}`} loading="lazy" />
+                                  <img src={projPhoto} alt={`Project Photo ${pIdx() + 1}`} loading="lazy" />
                                   <span class="select-check-badge">
-                                    {isSelected() ? 'Terpilih' : 'Pilih'}
+                                    {isSelected() ? L('Terpilih', 'Selected') : L('Pilih', 'Select')}
                                   </span>
                                 </button>
                               );
@@ -1026,12 +1027,12 @@ export default function ProjectFormModal(props) {
                       <div class="media-input-row mt-8">
                         <input
                           type="url"
-                          placeholder="Atau tempel URL foto khusus unit ini..."
+                          placeholder={L('Atau tempel URL foto khusus unit ini...', 'Or paste a unit-specific photo URL...')}
                           value={unitPhotoUrlInput()}
                           onInput={(e) => setUnitPhotoUrlInput(e.currentTarget.value)}
                         />
                         <button type="button" class="btn-secondary" onClick={handleAddUnitPhotoUrl}>
-                          + Link Foto Unit
+                          + {L('Link Foto Unit', 'Add URL')}
                         </button>
                         <label class="btn-secondary label-with-icon">
                           <input
@@ -1042,13 +1043,15 @@ export default function ProjectFormModal(props) {
                             onChange={handleUnitPhotoFilesUpload}
                             hidden
                           />
-                          <ModalIcon.Upload /> {isUploadingPhoto() ? 'Mengunggah...' : 'Upload Foto Unit'}
+                          <ModalIcon.Upload /> {isUploadingPhoto() ? L('Mengunggah...', 'Uploading...') : L('Upload Foto Unit', 'Upload Unit Photos')}
                         </label>
                       </div>
 
                       <Show when={(unitDraft.photos || []).length > 0}>
                         <div class="mt-10">
-                          <span class="sub-label">Urutan Foto pada Unit Ini (Foto #1 menjadi Cover Unit):</span>
+                          <span class="sub-label">
+                            {L('Urutan Foto pada Unit Ini (Foto #1 menjadi Cover Unit):', 'Unit Photo Order (Photo #1 becomes the Unit Cover):')}
+                          </span>
                           <div class="photo-manager-grid mt-6">
                             <For each={unitDraft.photos}>
                               {(uPhoto, uIdx) => (
@@ -1057,7 +1060,7 @@ export default function ProjectFormModal(props) {
                                   index={uIdx()}
                                   total={unitDraft.photos.length}
                                   coverLabel="COVER UNIT"
-                                  altPrefix="Unit Foto"
+                                  altPrefix="Unit Photo"
                                   onRemove={() =>
                                     setUnitDraft('photos', removeAtIndex(unitDraft.photos, uIdx()))
                                   }
@@ -1084,7 +1087,7 @@ export default function ProjectFormModal(props) {
 
                   <div class="unit-subform-actions">
                     <button type="button" class="btn-ghost" onClick={resetUnitDraft}>
-                      Batal
+                      {L('Batal', 'Cancel')}
                     </button>
                     <button
                       type="button"
@@ -1092,7 +1095,7 @@ export default function ProjectFormModal(props) {
                       disabled={isUploadingPhoto()}
                       onClick={handleSaveUnitToProject}
                     >
-                      {editingUnitIndex() !== null ? 'Update Unit' : 'Simpan Unit ke Daftar'}
+                      {editingUnitIndex() !== null ? L('Update Unit', 'Update Unit') : L('Simpan Unit ke Daftar', 'Add Unit to List')}
                     </button>
                   </div>
                 </div>
@@ -1103,7 +1106,7 @@ export default function ProjectFormModal(props) {
                   each={props.projectForm.units}
                   fallback={
                     <div class="empty-units">
-                      Belum ada unit yang ditambahkan. Klik tombol "+ Tambah Unit" di atas.
+                      {L('Belum ada unit yang ditambahkan. Klik tombol "+ Tambah Unit" di atas.', 'No units added yet. Click "+ Add Unit" above.')}
                     </div>
                   }
                 >
@@ -1116,36 +1119,29 @@ export default function ProjectFormModal(props) {
                         <div>
                           <div class="unit-item-title">
                             <strong>{unit.name}</strong>
-                            <span class={`badge ${getStatusColor(unit.status)}`}>{unit.status}</span>
-                            <span class="media-pill">{(unit.photos || []).length} Foto</span>
+                            <span class={`badge ${getStatusColor(unit.status)}`}>{translateStatus(unit.status)}</span>
+                            <span class="media-pill">{(unit.photos || []).length} {L('Foto', 'Photos')}</span>
                           </div>
                           <div class="unit-item-specs">
-                            <span>Rp {toRawDigitString(unit) || '0'}</span>
+                            <span>{L('Rp', 'IDR')} {toRawDigitString(unit) || '0'}</span>
                             <span>•</span>
                             <span>
-                              LT {unit.landArea || '-'}m² / LB {unit.buildArea || '-'}m²
+                              {L('LT', 'Land')} {unit.landArea || '-'}m² / {L('LB', 'Bldg')} {unit.buildArea || '-'}m²
                             </span>
                             <span>•</span>
                             <span>
-                              {unit.beds} KT, {unit.baths} KM, {unit.carport ?? 1} Carport
+                              {unit.beds} {L('KT', 'BR')}, {unit.baths} {L('KM', 'BA')}
+                              <Show when={Number(unit.carport) > 0}>, {Number(unit.carport)} Carport</Show>
                             </span>
                           </div>
                         </div>
                       </div>
                       <div class="modal-unit-actions">
-                        <button
-                          type="button"
-                          class="btn-text"
-                          onClick={() => handleEditUnitInModal(idx())}
-                        >
-                          Edit
+                        <button type="button" class="btn-text" onClick={() => handleEditUnitInModal(idx())}>
+                          {L('Edit', 'Edit')}
                         </button>
-                        <button
-                          type="button"
-                          class="btn-text danger"
-                          onClick={() => handleRemoveUnitInModal(idx())}
-                        >
-                          Hapus
+                        <button type="button" class="btn-text danger" onClick={() => handleRemoveUnitInModal(idx())}>
+                          {L('Hapus', 'Delete')}
                         </button>
                       </div>
                     </div>
@@ -1156,16 +1152,16 @@ export default function ProjectFormModal(props) {
 
             <div class="modal-footer">
               <button type="button" class="btn-ghost" onClick={props.onClose}>
-                Batal
+                {L('Batal', 'Cancel')}
               </button>
               <button type="submit" class="btn-primary" disabled={props.isSaving || isUploadingPhoto()}>
                 {props.isSaving
-                  ? 'Menyimpan...'
+                  ? L('Menyimpan...', 'Saving...')
                   : isUploadingPhoto()
-                  ? 'Mengunggah Foto...'
+                  ? L('Mengunggah Foto...', 'Uploading Photos...')
                   : props.isEditing
-                  ? 'Simpan Perubahan Project'
-                  : 'Simpan Project'}
+                  ? L('Simpan Perubahan Project', 'Save Project Changes')
+                  : L('Simpan Project', 'Save Project')}
               </button>
             </div>
           </form>

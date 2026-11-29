@@ -6,11 +6,13 @@ import {
 } from '../../constants/homepageDefault';
 import { apiService } from '../../services/api';
 
+import { isEn, L } from '../../utils/i18n';
+
 const SUB_TABS = [
-  { key: 'hero', label: 'Hero & Billboard' },
-  { key: 'popup', label: 'Pop-Up Promo' },
-  { key: 'carousel', label: 'Carousel & Statistik' },
-  { key: 'showcase', label: 'Seksi Keunggulan' }
+  { key: 'hero', idLabel: 'Hero & Billboard', enLabel: 'Hero & Billboard' },
+  { key: 'popup', idLabel: 'Pop-Up Promo', enLabel: 'Promo Pop-Up' },
+  { key: 'carousel', idLabel: 'Carousel & Statistik', enLabel: 'Carousel & Stats' },
+  { key: 'showcase', idLabel: 'Seksi Keunggulan', enLabel: 'Highlights Section' }
 ];
 
 export default function HomepageManager(props) {
@@ -81,11 +83,17 @@ export default function HomepageManager(props) {
         })`
       });
 
-      setSaveNotice('Berhasil disimpan ke server! Semua pengunjung & perangkat sekarang melihat versi terbaru.');
+      setSaveNotice(L(
+        'Berhasil disimpan ke server! Semua pengunjung & perangkat sekarang melihat versi terbaru.',
+        'Saved to server! All visitors & devices now see the latest version.'
+      ));
       setTimeout(() => setSaveNotice(''), 4000);
     } catch (err) {
       setSaveError(
-        `Hanya tersimpan di browser ini — GAGAL sinkron ke server (${err.message}). Pastikan backend Render sudah selesai deploy.`
+        L(
+          `Hanya tersimpan di browser ini — GAGAL sinkron ke server (${err.message}).`,
+          `Saved locally only — FAILED to sync to server (${err.message}).`
+        )
       );
     } finally {
       setIsSaving(false);
@@ -93,7 +101,10 @@ export default function HomepageManager(props) {
   };
 
   const handleResetDefault = () => {
-    if (!confirm('Kembalikan seluruh teks, billboard, statistik, dan foto homepage ke pengaturan awal?')) return;
+    if (!confirm(L(
+      'Kembalikan seluruh teks, billboard, statistik, dan foto homepage ke pengaturan awal?',
+      'Reset all homepage text, billboards, stats, and photos to default?'
+    ))) return;
     setDraft(structuredClone(DEFAULT_HOMEPAGE_CONFIG));
     setPreviewBillboardIdx(0);
     setActiveSlideIdx(0);
@@ -164,7 +175,10 @@ export default function HomepageManager(props) {
 
   const removeSlide = (idx) => {
     if (draft().carouselSlides.length <= 1) {
-      alert('Minimal harus ada 1 slide pada carousel homepage.');
+      alert(L(
+        'Minimal harus ada 1 slide pada carousel homepage.',
+        'At least 1 slide is required in the homepage carousel.'
+      ));
       return;
     }
     patchDraft((d) => {
@@ -213,23 +227,32 @@ export default function HomepageManager(props) {
     <div class="homepage-cms-wrapper">
       <div class="workspace-header">
         <div>
-          <h1 class="page-title">Kelola Konten Homepage</h1>
+          <h1 class="page-title">{L('Kelola Konten Homepage', 'Manage Homepage Content')}</h1>
           <p class="page-subtitle">
-            Atur Billboard latar Hero, teks & search bar, Pop-Up promo, slide Carousel & statistik, hingga kartu keunggulan secara terpusat.
+            {L(
+              'Atur Billboard latar Hero, teks & search bar, Pop-Up promo, slide Carousel & statistik, hingga kartu keunggulan secara terpusat.',
+              'Centrally manage Hero billboards, copy & search bar, promo pop-ups, track-record slides, and feature highlights.'
+            )}
           </p>
         </div>
         <div class="header-actions">
           <button type="button" class="btn-ghost" onClick={handleResetDefault}>
-            Reset Default
+            {L('Reset Default', 'Reset Default')}
           </button>
           <button type="button" class="btn-ghost" onClick={() => props.setView?.('catalog')}>
-            Pratinjau Penuh
+            {L('Pratinjau Penuh', 'Full Preview')}
           </button>
           <button type="button" class="btn-primary" onClick={handleSaveAll} disabled={isSaving()}>
-            {isSaving() ? 'Menyimpan...' : 'Simpan & Publikasikan'}
+            {isSaving() ? L('Menyimpan...', 'Saving...') : L('Simpan & Publikasikan', 'Save & Publish')}
           </button>
         </div>
       </div>
+
+      <Show when={isEn()}>
+        <div class="cms-save-toast" style={{ background: '#eff6ff', color: '#1e40af', 'border-color': '#bfdbfe' }}>
+          Source-of-Truth Mode: Form inputs below display original saved text so edits stay intact; public visitors in English (US) automatically see AI-translated content.
+        </div>
+      </Show>
 
       <Show when={saveNotice()}>
         <div class="cms-save-toast">{saveNotice()}</div>
@@ -248,20 +271,23 @@ export default function HomepageManager(props) {
               class={`filter-pill-btn ${subTab() === tab.key ? 'active' : ''}`}
               onClick={() => setSubTab(tab.key)}
             >
-              {tab.label}
+              {L(tab.idLabel, tab.enLabel)}
             </button>
           )}
         </For>
       </div>
 
-      {/* TAB 1: HERO & BILLBOARD LATAR BELAKANG */}
+      {/* TAB 1: HERO & BILLBOARD */}
       <Show when={subTab() === 'hero'}>
         <div class="form-section cms-card">
           <div class="section-header-inline">
             <div>
-              <h3 class="section-heading no-margin">Live Mini-Preview Hero & Billboard</h3>
+              <h3 class="section-heading no-margin">{L('Live Mini-Preview Hero & Billboard', 'Live Hero & Billboard Mini-Preview')}</h3>
               <p class="text-xs text-muted">
-                Billboard tampil di belakang judul & search bar dengan lapisan gelap otomatis agar teks tetap tajam terbaca.
+                {L(
+                  'Billboard tampil di belakang judul & search bar dengan lapisan gelap otomatis agar teks tetap tajam terbaca.',
+                  'Billboards appear behind the hero title & search bar with an automatic dark overlay for readability.'
+                )}
               </p>
             </div>
             <Show when={(draft().hero.billboards || []).length > 1}>
@@ -298,11 +324,11 @@ export default function HomepageManager(props) {
               }}
             />
             <div class="cms-hero-preview-content">
-              <h4>{draft().hero.title || 'Judul Hero'}</h4>
-              <p>{draft().hero.subtitle || 'Subjudul Hero'}</p>
+              <h4>{draft().hero.title || L('Judul Hero', 'Hero Title')}</h4>
+              <p>{draft().hero.subtitle || L('Subjudul Hero', 'Hero Subtitle')}</p>
               <div class="cms-hero-preview-search">
-                <span>{draft().hero.searchPlaceholder || 'Lokasi, Nama Proyek, Harga ...'}</span>
-                <span class="cms-hero-preview-search-btn">Cari</span>
+                <span>{draft().hero.searchPlaceholder || L('Lokasi, Nama Proyek, Harga ...', 'Location, Project Name, Price...')}</span>
+                <span class="cms-hero-preview-search-btn">{L('Cari', 'Search')}</span>
               </div>
             </div>
             <Show when={previewBillboard()?.caption}>
@@ -312,7 +338,7 @@ export default function HomepageManager(props) {
 
           <div class="form-grid">
             <div class="input-group">
-              <label>Judul Utama Hero (Tekan Enter untuk baris baru)</label>
+              <label>{L('Judul Utama Hero (Tekan Enter untuk baris baru)', 'Hero Main Title (Press Enter for line breaks)')}</label>
               <textarea
                 rows="2"
                 value={draft().hero.title}
@@ -321,7 +347,7 @@ export default function HomepageManager(props) {
             </div>
 
             <div class="input-group">
-              <label>Subjudul Hero</label>
+              <label>{L('Subjudul Hero', 'Hero Subtitle')}</label>
               <textarea
                 rows="2"
                 value={draft().hero.subtitle}
@@ -330,7 +356,7 @@ export default function HomepageManager(props) {
             </div>
 
             <div class="input-group">
-              <label>Placeholder Search Bar</label>
+              <label>{L('Placeholder Search Bar', 'Search Bar Placeholder')}</label>
               <input
                 type="text"
                 value={draft().hero.searchPlaceholder}
@@ -342,7 +368,7 @@ export default function HomepageManager(props) {
 
             <div class="input-group">
               <label>
-                Kegelapan Overlay Billboard: <strong>{Math.round((draft().hero.overlayOpacity ?? 0.62) * 100)}%</strong>
+                {L('Kegelapan Overlay Billboard:', 'Billboard Overlay Opacity:')} <strong>{Math.round((draft().hero.overlayOpacity ?? 0.62) * 100)}%</strong>
               </label>
               <input
                 type="range"
@@ -355,12 +381,15 @@ export default function HomepageManager(props) {
                 }
               />
               <span class="text-xs text-muted">
-                Geser lebih gelap jika gambar billboard terlalu terang agar tulisan putih tetap jelas.
+                {L(
+                  'Geser lebih gelap jika gambar billboard terlalu terang agar tulisan putih tetap jelas.',
+                  'Increase opacity if the billboard image is bright so white text remains sharp.'
+                )}
               </span>
             </div>
 
             <div class="input-group">
-              <label>Kecepatan Ganti Slide Otomatis (Detik)</label>
+              <label>{L('Kecepatan Ganti Slide Otomatis (Detik)', 'Auto-Slide Interval (Seconds)')}</label>
               <input
                 type="number"
                 min="3"
@@ -378,14 +407,17 @@ export default function HomepageManager(props) {
           <div class="section-header-inline mt-10">
             <div>
               <h4 class="cms-sub-heading no-margin">
-                Daftar Gambar Billboard Latar Belakang ({(draft().hero.billboards || []).length})
+                {L('Daftar Gambar Billboard Latar Belakang', 'Background Billboard Images')} ({(draft().hero.billboards || []).length})
               </h4>
               <p class="text-xs text-muted">
-                Bisa tempel link share Google Drive ("Anyone with the link") atau upload langsung dari perangkat. Kosongkan semua untuk kembali ke warna biru polos.
+                {L(
+                  'Bisa tempel link share Google Drive ("Anyone with the link") atau upload langsung dari perangkat. Kosongkan semua untuk kembali ke warna biru polos.',
+                  'Paste a public Google Drive share link or upload directly. Leave all blank to use solid navy blue.'
+                )}
               </p>
             </div>
             <button type="button" class="btn-sm-primary" onClick={addBillboard}>
-              + Tambah Billboard
+              + {L('Tambah Billboard', 'Add Billboard')}
             </button>
           </div>
 
@@ -399,7 +431,7 @@ export default function HomepageManager(props) {
                   <div class="cms-photo-thumb">
                     <Show
                       when={bb.imageUrl}
-                      fallback={<span class="text-xs text-muted">Biru Polos</span>}
+                      fallback={<span class="text-xs text-muted">{L('Biru Polos', 'Solid Navy')}</span>}
                     >
                       <img src={normalizeDriveImageUrl(bb.imageUrl)} alt={`Billboard ${idx() + 1}`} />
                     </Show>
@@ -407,7 +439,7 @@ export default function HomepageManager(props) {
 
                   <div class="form-grid flex-1">
                     <div class="input-group col-span-2">
-                      <label>Billboard #{idx() + 1} — Link Google Drive / URL Gambar</label>
+                      <label>Billboard #{idx() + 1} — {L('Link Google Drive / URL Gambar', 'Google Drive Link / Image URL')}</label>
                       <div class="media-input-row">
                         <input
                           type="url"
@@ -420,7 +452,7 @@ export default function HomepageManager(props) {
                           placeholder="https://drive.google.com/file/d/.../view?usp=sharing"
                         />
                         <label class="btn-secondary cms-upload-btn">
-                          {uploadingKey() === `bb-${idx()}` ? 'Mengunggah...' : 'Upload Foto'}
+                          {uploadingKey() === `bb-${idx()}` ? L('Mengunggah...', 'Uploading...') : L('Upload Foto', 'Upload Photo')}
                           <input
                             type="file"
                             accept="image/*"
@@ -439,7 +471,7 @@ export default function HomepageManager(props) {
                     </div>
 
                     <div class="input-group col-span-2">
-                      <label>Label / Caption Halus di Pojok Bawah (Opsional)</label>
+                      <label>{L('Label / Caption Halus di Pojok Bawah (Opsional)', 'Subtle Bottom Corner Caption (Optional)')}</label>
                       <input
                         type="text"
                         value={bb.caption || ''}
@@ -448,7 +480,7 @@ export default function HomepageManager(props) {
                             d.hero.billboards[idx()].caption = e.currentTarget.value;
                           })
                         }
-                        placeholder="Cth: Cluster Setiabudi — Jakarta Selatan (kosongkan jika tidak perlu)"
+                        placeholder={L('Cth: Cluster Setiabudi — Jakarta Selatan', 'e.g. Cluster Setiabudi — South Jakarta')}
                       />
                     </div>
                   </div>
@@ -462,7 +494,7 @@ export default function HomepageManager(props) {
                         e.stopPropagation();
                         moveBillboard(idx(), -1);
                       }}
-                      title="Geser ke Atas"
+                      title={L('Geser ke Atas', 'Move Up')}
                     >
                       ↑
                     </button>
@@ -474,7 +506,7 @@ export default function HomepageManager(props) {
                         e.stopPropagation();
                         moveBillboard(idx(), 1);
                       }}
-                      title="Geser ke Bawah"
+                      title={L('Geser ke Bawah', 'Move Down')}
                     >
                       ↓
                     </button>
@@ -486,7 +518,7 @@ export default function HomepageManager(props) {
                         removeBillboard(idx());
                       }}
                     >
-                      Hapus
+                      {L('Hapus', 'Remove')}
                     </button>
                   </div>
                 </div>
@@ -496,14 +528,14 @@ export default function HomepageManager(props) {
         </div>
       </Show>
 
-      {/* TAB 2: POP-UP PROMO / PENGUMUMAN */}
+      {/* TAB 2: POP-UP PROMO */}
       <Show when={subTab() === 'popup'}>
         <div class="form-section cms-card">
           <div class="section-header-inline">
             <div>
-              <h3 class="section-heading no-margin">Pop-Up Promo / Pengumuman Homepage</h3>
+              <h3 class="section-heading no-margin">{L('Pop-Up Promo / Pengumuman Homepage', 'Homepage Promo / Announcement Pop-Up')}</h3>
               <p class="text-xs text-muted">
-                Muncul otomatis saat pengunjung publik membuka katalog utama.
+                {L('Muncul otomatis saat pengunjung publik membuka katalog utama.', 'Appears automatically when public visitors open the main catalog.')}
               </p>
             </div>
             <label class="cms-switch-label">
@@ -512,23 +544,23 @@ export default function HomepageManager(props) {
                 checked={draft().popup.enabled}
                 onChange={(e) => patchDraft((d) => { d.popup.enabled = e.currentTarget.checked; })}
               />
-              <span>{draft().popup.enabled ? 'Status: Aktif' : 'Status: Nonaktif'}</span>
+              <span>{draft().popup.enabled ? L('Status: Aktif', 'Status: Active') : L('Status: Nonaktif', 'Status: Disabled')}</span>
             </label>
           </div>
 
           <div class="form-grid">
             <div class="input-group">
-              <label>Label Atas (Badge)</label>
+              <label>{L('Label Atas (Badge)', 'Top Badge Label')}</label>
               <input
                 type="text"
                 value={draft().popup.badge}
                 onInput={(e) => patchDraft((d) => { d.popup.badge = e.currentTarget.value; })}
-                placeholder="Cth: PROMO TERBATAS"
+                placeholder={L('Cth: PROMO TERBATAS', 'e.g. LIMITED PROMO')}
               />
             </div>
 
             <div class="input-group">
-              <label>Judul Pop-Up</label>
+              <label>{L('Judul Pop-Up', 'Pop-Up Title')}</label>
               <input
                 type="text"
                 value={draft().popup.title}
@@ -537,7 +569,7 @@ export default function HomepageManager(props) {
             </div>
 
             <div class="input-group col-span-2">
-              <label>Isi Deskripsi Pop-Up</label>
+              <label>{L('Isi Deskripsi Pop-Up', 'Pop-Up Description')}</label>
               <textarea
                 rows="3"
                 value={draft().popup.description}
@@ -546,7 +578,7 @@ export default function HomepageManager(props) {
             </div>
 
             <div class="input-group col-span-2">
-              <label>Gambar Banner (Link Google Drive atau Upload Langsung)</label>
+              <label>{L('Gambar Banner (Link Google Drive atau Upload Langsung)', 'Banner Image (Google Drive Link or Direct Upload)')}</label>
               <div class="media-input-row">
                 <input
                   type="url"
@@ -555,7 +587,7 @@ export default function HomepageManager(props) {
                   placeholder="https://drive.google.com/file/d/.../view?usp=sharing"
                 />
                 <label class="btn-secondary cms-upload-btn">
-                  {uploadingKey() === 'popup' ? 'Mengunggah...' : 'Upload Banner'}
+                  {uploadingKey() === 'popup' ? L('Mengunggah...', 'Uploading...') : L('Upload Banner', 'Upload Banner')}
                   <input
                     type="file"
                     accept="image/*"
@@ -582,7 +614,7 @@ export default function HomepageManager(props) {
             </div>
 
             <div class="input-group">
-              <label>Teks Tombol Utama</label>
+              <label>{L('Teks Tombol Utama', 'Primary Button Text')}</label>
               <input
                 type="text"
                 value={draft().popup.ctaLabel}
@@ -591,20 +623,20 @@ export default function HomepageManager(props) {
             </div>
 
             <div class="input-group">
-              <label>Aksi Tombol</label>
+              <label>{L('Aksi Tombol', 'Button Action')}</label>
               <select
                 value={draft().popup.ctaAction}
                 onChange={(e) => patchDraft((d) => { d.popup.ctaAction = e.currentTarget.value; })}
               >
-                <option value="chatbot">Buka Asisten AI (Chatbot)</option>
-                <option value="link">Buka Link Eksternal / WhatsApp</option>
-                <option value="close">Hanya Tutup Pop-Up</option>
+                <option value="chatbot">{L('Buka Asisten AI (Chatbot)', 'Open AI Assistant (Chatbot)')}</option>
+                <option value="link">{L('Buka Link Eksternal / WhatsApp', 'Open External Link / WhatsApp')}</option>
+                <option value="close">{L('Hanya Tutup Pop-Up', 'Just Close Pop-Up')}</option>
               </select>
             </div>
 
             <Show when={draft().popup.ctaAction === 'link'}>
               <div class="input-group col-span-2">
-                <label>URL Tujuan Tombol</label>
+                <label>{L('URL Tujuan Tombol', 'Button Target URL')}</label>
                 <input
                   type="url"
                   value={draft().popup.ctaUrl}
@@ -623,7 +655,7 @@ export default function HomepageManager(props) {
                     patchDraft((d) => { d.popup.showOncePerSession = e.currentTarget.checked; })
                   }
                 />
-                <span>Tampilkan cukup 1 kali per sesi kunjungan</span>
+                <span>{L('Tampilkan cukup 1 kali per sesi kunjungan', 'Show only once per visitor session')}</span>
               </label>
             </div>
           </div>
@@ -635,13 +667,16 @@ export default function HomepageManager(props) {
         <div class="form-section cms-card">
           <div class="section-header-inline">
             <div>
-              <h3 class="section-heading no-margin">Slide Carousel & Statistik Rekam Jejak</h3>
+              <h3 class="section-heading no-margin">{L('Slide Carousel & Statistik Rekam Jejak', 'Track Record Carousel & Stats')}</h3>
               <p class="text-xs text-muted">
-                Kelola slide, angka statistik (misal 15+, 320+, 100%), dan foto dokumentasi dari Google Drive atau upload.
+                {L(
+                  'Kelola slide, angka statistik (misal 15+, 320+, 100%), dan foto dokumentasi dari Google Drive atau upload.',
+                  'Manage slides, key metrics (e.g. 15+, 320+, 100%), and handover photos via Google Drive or upload.'
+                )}
               </p>
             </div>
             <button type="button" class="btn-sm-primary" onClick={addSlide}>
-              + Tambah Slide
+              + {L('Tambah Slide', 'Add Slide')}
             </button>
           </div>
 
@@ -653,7 +688,7 @@ export default function HomepageManager(props) {
                   class={`filter-pill-btn ${activeSlideIdx() === idx() ? 'active' : ''}`}
                   onClick={() => setActiveSlideIdx(idx())}
                 >
-                  Slide {idx() + 1}: {slide.tag || 'Tanpa Tag'}
+                  Slide {idx() + 1}: {slide.tag || L('Tanpa Tag', 'Untagged')}
                 </button>
               )}
             </For>
@@ -662,19 +697,19 @@ export default function HomepageManager(props) {
           <Show when={currentSlide()}>
             <div class="cms-slide-editor">
               <div class="section-header-inline">
-                <strong>Mengedit Slide #{activeSlideIdx() + 1}</strong>
+                <strong>{L('Mengedit Slide', 'Editing Slide')} #{activeSlideIdx() + 1}</strong>
                 <button
                   type="button"
                   class="btn-sm-outline btn-danger-outline"
                   onClick={() => removeSlide(activeSlideIdx())}
                 >
-                  Hapus Slide Ini
+                  {L('Hapus Slide Ini', 'Delete This Slide')}
                 </button>
               </div>
 
               <div class="form-grid">
                 <div class="input-group">
-                  <label>Tag Atas Slide</label>
+                  <label>{L('Tag Atas Slide', 'Slide Top Tag')}</label>
                   <input
                     type="text"
                     value={currentSlide().tag}
@@ -684,7 +719,7 @@ export default function HomepageManager(props) {
                   />
                 </div>
                 <div class="input-group">
-                  <label>Judul Slide (Gunakan Enter untuk baris baru)</label>
+                  <label>{L('Judul Slide (Gunakan Enter untuk baris baru)', 'Slide Title (Use Enter for line breaks)')}</label>
                   <textarea
                     rows="2"
                     value={currentSlide().title}
@@ -694,7 +729,7 @@ export default function HomepageManager(props) {
                   />
                 </div>
                 <div class="input-group col-span-2">
-                  <label>Deskripsi Slide</label>
+                  <label>{L('Deskripsi Slide', 'Slide Description')}</label>
                   <textarea
                     rows="2"
                     value={currentSlide().desc}
@@ -705,13 +740,13 @@ export default function HomepageManager(props) {
                 </div>
               </div>
 
-              <h4 class="cms-sub-heading">Statistik (3 Kotak Angka)</h4>
+              <h4 class="cms-sub-heading">{L('Statistik (3 Kotak Angka)', 'Statistics (3 Metric Boxes)')}</h4>
               <div class="cms-stats-edit-grid">
                 <For each={currentSlide().stats || []}>
                   {(st, stIdx) => (
                     <div class="cms-mini-box">
                       <div class="input-group">
-                        <label>Angka #{stIdx() + 1}</label>
+                        <label>{L('Angka', 'Value')} #{stIdx() + 1}</label>
                         <input
                           type="text"
                           value={st.value}
@@ -724,7 +759,7 @@ export default function HomepageManager(props) {
                         />
                       </div>
                       <div class="input-group mt-6">
-                        <label>Keterangan</label>
+                        <label>{L('Keterangan', 'Label')}</label>
                         <input
                           type="text"
                           value={st.label}
@@ -742,13 +777,13 @@ export default function HomepageManager(props) {
               </div>
 
               <div class="section-header-inline mt-10">
-                <h4 class="cms-sub-heading no-margin">Foto Slide (Link Google Drive / Upload)</h4>
+                <h4 class="cms-sub-heading no-margin">{L('Foto Slide (Link Google Drive / Upload)', 'Slide Photos (Google Drive / Upload)')}</h4>
                 <button
                   type="button"
                   class="btn-sm-outline"
                   onClick={() => addPhotoToSlide(activeSlideIdx())}
                 >
-                  + Tambah Foto
+                  + {L('Tambah Foto', 'Add Photo')}
                 </button>
               </div>
 
@@ -759,14 +794,14 @@ export default function HomepageManager(props) {
                       <div class="cms-photo-thumb">
                         <Show
                           when={photo.url}
-                          fallback={<span class="text-xs text-muted">Kosong</span>}
+                          fallback={<span class="text-xs text-muted">{L('Kosong', 'Empty')}</span>}
                         >
                           <img src={normalizeDriveImageUrl(photo.url)} alt={photo.caption} />
                         </Show>
                       </div>
                       <div class="form-grid flex-1">
                         <div class="input-group col-span-2">
-                          <label>Link Google Drive / URL Foto</label>
+                          <label>{L('Link Google Drive / URL Foto', 'Google Drive Link / Photo URL')}</label>
                           <div class="media-input-row">
                             <input
                               type="url"
@@ -781,7 +816,7 @@ export default function HomepageManager(props) {
                             />
                             <label class="btn-secondary cms-upload-btn">
                               {uploadingKey() === `slide-${activeSlideIdx()}-${pIdx()}`
-                                ? 'Mengunggah...'
+                                ? L('Mengunggah...', 'Uploading...')
                                 : 'Upload'}
                               <input
                                 type="file"
@@ -804,7 +839,7 @@ export default function HomepageManager(props) {
                           </div>
                         </div>
                         <div class="input-group">
-                          <label>Label Kecil (Tag)</label>
+                          <label>{L('Label Kecil (Tag)', 'Small Tag Label')}</label>
                           <input
                             type="text"
                             value={photo.label}
@@ -817,7 +852,7 @@ export default function HomepageManager(props) {
                           />
                         </div>
                         <div class="input-group">
-                          <label>Caption Foto</label>
+                          <label>{L('Caption Foto', 'Photo Caption')}</label>
                           <input
                             type="text"
                             value={photo.caption}
@@ -835,7 +870,7 @@ export default function HomepageManager(props) {
                         class="btn-text danger"
                         onClick={() => removePhotoFromSlide(activeSlideIdx(), pIdx())}
                       >
-                        Hapus
+                        {L('Hapus', 'Remove')}
                       </button>
                     </div>
                   )}
@@ -849,10 +884,10 @@ export default function HomepageManager(props) {
       {/* TAB 4: SEKSI KEUNGGULAN */}
       <Show when={subTab() === 'showcase'}>
         <div class="form-section cms-card">
-          <h3 class="section-heading">Header Seksi Keunggulan</h3>
+          <h3 class="section-heading">{L('Header Seksi Keunggulan', 'Highlights Section Header')}</h3>
           <div class="form-grid">
             <div class="input-group">
-              <label>Label Atas (Eyebrow)</label>
+              <label>{L('Label Atas (Eyebrow)', 'Eyebrow Label')}</label>
               <input
                 type="text"
                 value={draft().showcase.eyebrow}
@@ -860,7 +895,7 @@ export default function HomepageManager(props) {
               />
             </div>
             <div class="input-group">
-              <label>Judul Seksi</label>
+              <label>{L('Judul Seksi', 'Section Title')}</label>
               <input
                 type="text"
                 value={draft().showcase.title}
@@ -868,7 +903,7 @@ export default function HomepageManager(props) {
               />
             </div>
             <div class="input-group col-span-2">
-              <label>Subjudul Seksi</label>
+              <label>{L('Subjudul Seksi', 'Section Subtitle')}</label>
               <textarea
                 rows="2"
                 value={draft().showcase.subtitle}
@@ -879,10 +914,10 @@ export default function HomepageManager(props) {
 
           <div class="section-header-inline mt-10">
             <h4 class="cms-sub-heading no-margin">
-              Daftar Kartu Keunggulan ({draft().showcase.cards.length})
+              {L('Daftar Kartu Keunggulan', 'Highlight Cards')} ({draft().showcase.cards.length})
             </h4>
             <button type="button" class="btn-sm-outline" onClick={addShowcaseCard}>
-              + Tambah Kartu
+              + {L('Tambah Kartu', 'Add Card')}
             </button>
           </div>
 
@@ -891,20 +926,20 @@ export default function HomepageManager(props) {
               {(card, cIdx) => (
                 <div class="cms-mini-box">
                   <div class="section-header-inline">
-                    <strong>Kartu #{cIdx() + 1}</strong>
+                    <strong>{L('Kartu', 'Card')} #{cIdx() + 1}</strong>
                     <Show when={draft().showcase.cards.length > 1}>
                       <button
                         type="button"
                         class="btn-text danger"
                         onClick={() => removeShowcaseCard(cIdx())}
                       >
-                        Hapus
+                        {L('Hapus', 'Remove')}
                       </button>
                     </Show>
                   </div>
                   <div class="form-grid">
                     <div class="input-group">
-                      <label>Tag Nomor</label>
+                      <label>{L('Tag Nomor', 'Number Tag')}</label>
                       <input
                         type="text"
                         value={card.tag}
@@ -914,7 +949,7 @@ export default function HomepageManager(props) {
                       />
                     </div>
                     <div class="input-group">
-                      <label>Badge Pill</label>
+                      <label>{L('Badge Pill', 'Badge Pill')}</label>
                       <input
                         type="text"
                         value={card.stat}
@@ -924,7 +959,7 @@ export default function HomepageManager(props) {
                       />
                     </div>
                     <div class="input-group col-span-2">
-                      <label>Judul Kartu</label>
+                      <label>{L('Judul Kartu', 'Card Title')}</label>
                       <input
                         type="text"
                         value={card.title}
@@ -934,7 +969,7 @@ export default function HomepageManager(props) {
                       />
                     </div>
                     <div class="input-group col-span-2">
-                      <label>Deskripsi Kartu</label>
+                      <label>{L('Deskripsi Kartu', 'Card Description')}</label>
                       <textarea
                         rows="2"
                         value={card.desc}

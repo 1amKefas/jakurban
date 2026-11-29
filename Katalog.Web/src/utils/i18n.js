@@ -19,6 +19,7 @@ export const getLang = () => {
 };
 
 export const isEn = () => getLang() === 'en';
+export const L = (idText, enText) => (isEn() ? enText : idText);
 
 export const setLangAndRefresh = (nextLang) => {
   const normalized = nextLang === 'en' ? 'en' : 'id';

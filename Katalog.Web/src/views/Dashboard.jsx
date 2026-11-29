@@ -16,7 +16,16 @@ import { getStatusColor, isValidGuid } from '../utils/formatters';
 import ProjectFormModal from '../components/dashboard/ProjectFormModal';
 import '../styles/dashboard.css';
 import KnowledgeBaseManager from '../components/dashboard/KnowledgeBaseManager';
-import { buildAgentReferralUrl, createAgentSlug, formatWaDisplay } from '../utils/i18n';
+import {
+  buildAgentReferralUrl,
+  createAgentSlug,
+  formatWaDisplay,
+  getLang,
+  L,
+  setLangAndRefresh,
+  translateStatus
+} from '../utils/i18n';
+import { tr } from '../utils/autoTranslate';
 import HomepageManager from '../components/dashboard/HomepageManager';
 
 const IconBase = (props) => (
@@ -407,7 +416,10 @@ export default function Dashboard(props) {
 
   const handleDeleteProject = async (id) => {
     const targetProject = (props.clusters || []).find((p) => p.id === id);
-    if (!confirm(`Apakah Anda yakin ingin menghapus "${targetProject?.name || 'project ini'}" beserta seluruh unitnya?`)) return;
+    if (!confirm(L(
+      `Apakah Anda yakin ingin menghapus "${targetProject?.name || 'project ini'}" beserta seluruh unitnya?`,
+      `Are you sure you want to delete "${targetProject?.name || 'this project'}" and all its units?`
+    ))) return;
     try {
       await apiService.deleteProject(id);
       setApiStatus('online');
@@ -425,7 +437,10 @@ export default function Dashboard(props) {
 
   const handleDeleteUnitFromTable = async (project, unitId) => {
     const targetUnit = (project.units || []).find((u) => u.id === unitId);
-    if (!confirm(`Hapus unit "${targetUnit?.name || ''}" dari ${project.name}?`)) return;
+    if (!confirm(L(
+      `Hapus unit "${targetUnit?.name || ''}" dari ${project.name}?`,
+      `Delete unit "${targetUnit?.name || ''}" from ${project.name}?`
+    ))) return;
     const updatedUnits = (project.units || []).filter((u) => u.id !== unitId);
     const updatedProjectPayload = computeProjectSummary({ ...project, units: updatedUnits });
 
@@ -485,7 +500,7 @@ export default function Dashboard(props) {
     const targetEditId = editingAccountId();
 
     if (!cleanName || !cleanEmail || !cleanPassword) {
-      alert('Nama, Email, dan Password wajib diisi.');
+      alert(L('Nama, Email, dan Password wajib diisi.', 'Name, Email, and Password are required.'));
       return;
     }
 
@@ -493,7 +508,10 @@ export default function Dashboard(props) {
       (acc) => acc.id !== targetEditId && acc.email.toLowerCase() === cleanEmail
     );
     if (exists) {
-      alert('Email tersebut sudah terdaftar pada akun lain. Gunakan email lain.');
+      alert(L(
+        'Email tersebut sudah terdaftar pada akun lain. Gunakan email lain.',
+        'This email is already registered to another account. Please use a different email.'
+      ));
       return;
     }
 
@@ -570,10 +588,16 @@ export default function Dashboard(props) {
   const handleRemoveAccount = (acc) => {
     if (!isSuperAdmin()) return;
     if (acc.email.toLowerCase() === activeUser().email?.toLowerCase()) {
-      alert('Anda tidak dapat menghapus akun Anda sendiri yang sedang aktif.');
+      alert(L(
+        'Anda tidak dapat menghapus akun Anda sendiri yang sedang aktif.',
+        'You cannot delete your own currently active account.'
+      ));
       return;
     }
-    if (!confirm(`Cabut akses login untuk ${acc.name} (${acc.email})?`)) return;
+    if (!confirm(L(
+      `Cabut akses login untuk ${acc.name} (${acc.email})?`,
+      `Revoke login access for ${acc.name} (${acc.email})?`
+    ))) return;
 
     apiService.deleteAccount(acc.id).catch(() => {});
     props.setAccounts?.((props.accounts || []).filter((item) => item.id !== acc.id));    props.addActivityLog?.({
@@ -682,16 +706,13 @@ export default function Dashboard(props) {
   };
 
   const statusLabel = () => {
-    if (apiStatus() === 'online') return 'Terhubung';
-    if (apiStatus() === 'connecting') return 'Menghubungkan...';
-    return 'Terputus';
+    if (apiStatus() === 'online') return L('Terhubung', 'Connected');
+    if (apiStatus() === 'connecting') return L('Menghubungkan...', 'Connecting...');
+    return L('Terputus', 'Disconnected');
   };
 
   return (
     <div class="dashboard-layout">
-      {/* SIDEBAR */}
-
-      {/* TAMBAHKAN BACKDROP INI TEPAT DI ATAS <aside> */}
       <Show when={isMobileSidebarOpen()}>
         <div
           class="dashboard-sidebar-backdrop"
@@ -712,7 +733,7 @@ export default function Dashboard(props) {
             type="button"
             class="dashboard-sidebar-close"
             onClick={() => setIsMobileSidebarOpen(false)}
-            aria-label="Tutup Sidebar"
+            aria-label={L('Tutup Sidebar', 'Close Sidebar')}
           >
             ✕
           </button>
@@ -730,13 +751,13 @@ export default function Dashboard(props) {
         </div>
 
         <nav class="sidebar-nav">
-          <span class="nav-section-label">Menu Utama</span>
+          <span class="nav-section-label">{L('Menu Utama', 'Main Menu')}</span>
           <button
             class={`nav-btn ${adminView() === 'analytics' ? 'active' : ''}`}
             onClick={() => setAdminView('analytics')}
           >
             <SvgIcon.Chart />
-            <span>Ringkasan Eksekutif</span>
+            <span>{L('Ringkasan Eksekutif', 'Executive Summary')}</span>
           </button>
 
           <button
@@ -744,7 +765,7 @@ export default function Dashboard(props) {
             onClick={() => setAdminView('management')}
           >
             <SvgIcon.Building />
-            <span>Manajemen Proyek</span>
+            <span>{L('Manajemen Proyek', 'Project Management')}</span>
           </button>
 
           <button
@@ -752,27 +773,27 @@ export default function Dashboard(props) {
             onClick={() => setAdminView('logs')}
           >
             <SvgIcon.Activity />
-            <span>Log Aktivitas</span>
+            <span>{L('Log Aktivitas', 'Activity Logs')}</span>
             <span class="nav-counter">{(props.activityLogs || []).length}</span>
           </button>
 
           <Show when={isSuperAdmin()}>
             <span class="nav-section-label nav-section-spaced">
-              Otoritas Super Admin
+              {L('Otoritas Super Admin', 'Super Admin Authority')}
             </span>
             <button
               class={`nav-btn ${adminView() === 'knowledge' ? 'active' : ''}`}
               onClick={() => setAdminView('knowledge')}
             >
               <SvgIcon.ChatBot />
-              <span>Knowledge Base AI</span>
+              <span>{L('Knowledge Base AI', 'AI Knowledge Base')}</span>
             </button>
             <button
               class={`nav-btn ${adminView() === 'team' ? 'active' : ''}`}
               onClick={() => setAdminView('team')}
             >
               <SvgIcon.Users />
-              <span>Kelola Tim & Akses</span>
+              <span>{L('Kelola Tim & Akses', 'Team & Access')}</span>
               <span class="nav-counter">{(props.accounts || []).length}</span>
             </button>
             <button
@@ -780,7 +801,7 @@ export default function Dashboard(props) {
               onClick={() => setAdminView('homepage')}
             >
               <SvgIcon.Globe />
-              <span>Kelola Homepage</span>
+              <span>{L('Kelola Homepage', 'Homepage CMS')}</span>
             </button>
           </Show>
 
@@ -788,18 +809,37 @@ export default function Dashboard(props) {
 
           <button class="nav-btn" onClick={() => props.setView?.('catalog')}>
             <SvgIcon.Globe />
-            <span>Kembali ke Katalog</span>
+            <span>{L('Kembali ke Katalog', 'Back to Catalog')}</span>
           </button>
 
           <Show when={props.onLogout}>
             <button class="nav-btn danger-nav" onClick={props.onLogout}>
               <SvgIcon.LogOut />
-              <span>Keluar Sesi</span>
+              <span>{L('Keluar Sesi', 'Sign Out')}</span>
             </button>
           </Show>
         </nav>
 
         <div class="sidebar-status-footer">
+          <div style={{ display: 'flex', gap: '6px', 'margin-bottom': '10px' }}>
+            <button
+              type="button"
+              class={`filter-pill-btn ${getLang() === 'id' ? 'active' : ''}`}
+              style={{ flex: 1, padding: '5px 8px', 'font-size': '12px' }}
+              onClick={() => getLang() !== 'id' && setLangAndRefresh('id')}
+            >
+              ID
+            </button>
+            <button
+              type="button"
+              class={`filter-pill-btn ${getLang() === 'en' ? 'active' : ''}`}
+              style={{ flex: 1, padding: '5px 8px', 'font-size': '12px' }}
+              onClick={() => getLang() !== 'en' && setLangAndRefresh('en')}
+            >
+              EN-US
+            </button>
+          </div>
+
           <div class="status-indicator-row">
             <span class={`status-dot ${apiStatus()}`}></span>
             <span>
@@ -816,7 +856,7 @@ export default function Dashboard(props) {
             type="button"
             class="dashboard-burger-btn"
             onClick={() => setIsMobileSidebarOpen(true)}
-            aria-label="Buka Menu Sidebar"
+            aria-label={L('Buka Menu Sidebar', 'Open Sidebar Menu')}
           >
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
               <line x1="3" y1="6" x2="21" y2="6"></line>
@@ -826,88 +866,101 @@ export default function Dashboard(props) {
           </button>
           <span class="dashboard-mobile-title">JakUrban OS</span>
         </div>
+
         <Show when={adminView() === 'analytics'}>
           <div class="workspace-header">
             <div>
-              <h1 class="page-title">Ringkasan Eksekutif</h1>
+              <h1 class="page-title">{L('Ringkasan Eksekutif', 'Executive Summary')}</h1>
               <p class="page-subtitle">
-                Metrik inventori properti, kunjungan katalog, interaksi asisten AI, dan aktivitas operasional terkini.
+                {L(
+                  'Metrik inventori properti, kunjungan katalog, interaksi asisten AI, dan aktivitas operasional terkini.',
+                  'Property inventory metrics, catalog visits, AI assistant interactions, and live operational activity.'
+                )}
               </p>
             </div>
             <div class="header-actions">
               <button class="btn-ghost" onClick={() => setAdminView('logs')}>
-                <SvgIcon.Activity /> Lihat Semua Log
+                <SvgIcon.Activity /> {L('Lihat Semua Log', 'View All Logs')}
               </button>
               <button class="btn-primary" onClick={() => setAdminView('management')}>
-                <SvgIcon.Building /> Kelola Properti
+                <SvgIcon.Building /> {L('Kelola Properti', 'Manage Properties')}
               </button>
             </div>
           </div>
 
-          {/* BARIS KPI UTAMA (4 KARTU TERPISAH) */}
           <div class="bento-kpi-row">
             <div class="bento-card">
               <div class="bento-card-top">
-                <span class="bento-label">Total Proyek / Cluster</span>
+                <span class="bento-label">{L('Total Proyek / Cluster', 'Total Projects / Clusters')}</span>
                 <div class="bento-icon-box"><SvgIcon.Building /></div>
               </div>
               <div class="bento-value">
                 {(props.clusters || []).length}
-                <span class="trend up">Aktif</span>
+                <span class="trend up">{L('Aktif', 'Active')}</span>
               </div>
-              <p class="bento-desc">Tersinkronisasi dengan halaman katalog utama.</p>
+              <p class="bento-desc">
+                {L('Tersinkronisasi dengan halaman katalog utama.', 'Synced directly with the main catalog.')}
+              </p>
             </div>
 
             <div class="bento-card">
               <div class="bento-card-top">
-                <span class="bento-label">Total Tipe / Unit</span>
+                <span class="bento-label">{L('Total Tipe / Unit', 'Total Unit Types')}</span>
                 <div class="bento-icon-box"><SvgIcon.Layers /></div>
               </div>
               <div class="bento-value">
                 {(props.clusters || []).reduce((acc, p) => acc + (p.units?.length || 0), 0)}
               </div>
-              <p class="bento-desc">Akumulasi tipe unit di seluruh cluster.</p>
-            </div>
-
-            <div class="bento-card">
-              <div class="bento-card-top">
-                <span class="bento-label">Kunjungan Katalog</span>
-                <div class="bento-icon-box"><SvgIcon.Globe /></div>
-              </div>
-              <div class="bento-value">
-                {props.analytics?.catalogViews || 0}
-                <span class="trend up">
-                  {totalVisitorProjectClicks() + totalVisitorUnitClicks()} Klik
-                </span>
-              </div>
               <p class="bento-desc">
-                Kunjungan publik murni ({totalVisitorProjectClicks()} klik proyek & {totalVisitorUnitClicks()} klik unit).
+                {L('Akumulasi tipe unit di seluruh cluster.', 'Accumulated unit types across all clusters.')}
               </p>
             </div>
 
             <div class="bento-card">
               <div class="bento-card-top">
-                <span class="bento-label">Sesi & Interaksi Chat AI</span>
+                <span class="bento-label">{L('Kunjungan Katalog', 'Catalog Visits')}</span>
+                <div class="bento-icon-box"><SvgIcon.Globe /></div>
+              </div>
+              <div class="bento-value">
+                {props.analytics?.catalogViews || 0}
+                <span class="trend up">
+                  {totalVisitorProjectClicks() + totalVisitorUnitClicks()} {L('Klik', 'Clicks')}
+                </span>
+              </div>
+              <p class="bento-desc">
+                {L(
+                  `Kunjungan publik murni (${totalVisitorProjectClicks()} klik proyek & ${totalVisitorUnitClicks()} klik unit).`,
+                  `Organic public visits (${totalVisitorProjectClicks()} project clicks & ${totalVisitorUnitClicks()} unit clicks).`
+                )}
+              </p>
+            </div>
+
+            <div class="bento-card">
+              <div class="bento-card-top">
+                <span class="bento-label">{L('Sesi & Interaksi Chat AI', 'AI Chat Sessions & Queries')}</span>
                 <div class="bento-icon-box"><SvgIcon.ChatBot /></div>
               </div>
               <div class="bento-value">
                 {props.analytics?.chatQuestionsCount || 0}
-                <span class="trend up">RAG Aktif</span>
+                <span class="trend up">{L('RAG Aktif', 'RAG Live')}</span>
               </div>
-              <p class="bento-desc">Total pertanyaan & konsultasi pengunjung ke asisten AI.</p>
+              <p class="bento-desc">
+                {L('Total pertanyaan & konsultasi pengunjung ke asisten AI.', 'Total visitor questions & consultations with the AI assistant.')}
+              </p>
             </div>
           </div>
 
-          {/* BARIS ANALITIK DETAIL & LOG */}
           <div class="bento-grid bento-grid-spaced">
             <div class="bento-card col-span-2">
               <div class="bento-card-header-row">
                 <div>
-                  <span class="bento-label">Aktivitas Tim Terbaru</span>
-                  <p class="bento-desc">Rekam jejak langsung dari Super Admin dan Admin.</p>
+                  <span class="bento-label">{L('Aktivitas Tim Terbaru', 'Recent Team Activity')}</span>
+                  <p class="bento-desc">
+                    {L('Rekam jejak langsung dari Super Admin dan Admin.', 'Live audit trail from Super Admins and Agents.')}
+                  </p>
                 </div>
                 <button class="btn-sm-outline" onClick={() => setAdminView('logs')}>
-                  Buka Audit Log
+                  {L('Buka Audit Log', 'Open Audit Log')}
                 </button>
               </div>
 
@@ -917,9 +970,9 @@ export default function Dashboard(props) {
                     <div class="mini-log-item">
                       <span class={getActionBadgeClass(log.action)}>{log.action}</span>
                       <div class="mini-log-body">
-                        <strong>{log.actorName}</strong> melakukan perubahan pada{' '}
-                        <span class="mini-log-target">{log.target}</span>
-                        <div class="mini-log-sub">{log.details}</div>
+                        <strong>{log.actorName}</strong> {L('melakukan perubahan pada', 'updated')}{' '}
+                        <span class="mini-log-target">{tr(log.target)}</span>
+                        <div class="mini-log-sub">{tr(log.details)}</div>
                       </div>
                       <span class="mini-log-time">{log.timestamp}</span>
                     </div>
@@ -929,7 +982,9 @@ export default function Dashboard(props) {
             </div>
 
             <div class="bento-card">
-              <span class="bento-label">Estimasi Harga Cluster & Klik Pengunjung</span>
+              <span class="bento-label">
+                {L('Estimasi Harga Cluster & Klik Pengunjung', 'Cluster Price Range & Visitor Clicks')}
+              </span>
               <div class="leaderboard">
                 <For each={(props.clusters || []).slice(0, 4)}>
                   {(proj) => (
@@ -937,11 +992,11 @@ export default function Dashboard(props) {
                       <div>
                         <strong>{proj.name}</strong>
                         <span class="leader-sub">
-                          {proj.priceRange || proj.price} • {(proj.units || []).length} Unit
+                          {proj.priceRange || proj.price} • {(proj.units || []).length} {L('Unit', 'Units')}
                         </span>
                       </div>
                       <div class="metric">
-                        {(props.analytics?.projectClicks || {})[proj.name] || 0} Klik
+                        {(props.analytics?.projectClicks || {})[proj.name] || 0} {L('Klik', 'Clicks')}
                       </div>
                     </div>
                   )}
@@ -954,19 +1009,22 @@ export default function Dashboard(props) {
         <Show when={adminView() === 'management'}>
           <div class="workspace-header">
             <div>
-              <h1 class="page-title">Manajemen Proyek</h1>
+              <h1 class="page-title">{L('Manajemen Proyek', 'Project Management')}</h1>
               <p class="page-subtitle">
-                Kelola daftar project/cluster, galeri media, dan inventori unit. Semua perubahan tercatat di Log Aktivitas.
+                {L(
+                  'Kelola daftar project/cluster, galeri media, dan inventori unit. Semua perubahan tercatat di Log Aktivitas.',
+                  'Manage project clusters, media galleries, and unit inventory. Every change is automatically logged and indexed for AI.'
+                )}
               </p>
             </div>
             <div class="header-actions">
               <button class="btn-ghost" onClick={loadProjectsFromBackend} disabled={isLoading()}>
                 <SvgIcon.Refresh />
-                <span>{isLoading() ? 'Memuat...' : 'Sinkronisasi API'}</span>
+                <span>{isLoading() ? L('Memuat...', 'Loading...') : L('Sinkronisasi API', 'Sync API')}</span>
               </button>
               <button class="btn-primary" onClick={openAddProjectModal}>
                 <SvgIcon.Plus />
-                <span>Tambah Project</span>
+                <span>{L('Tambah Project', 'Add Project')}</span>
               </button>
             </div>
           </div>
@@ -975,11 +1033,11 @@ export default function Dashboard(props) {
             <table class="data-table">
               <thead>
                 <tr>
-                  <th>Project / Cluster</th>
-                  <th>Media Galeri</th>
-                  <th>Inventori Unit</th>
-                  <th>Estimasi Harga & Spesifikasi</th>
-                  <th class="text-right">Tindakan</th>
+                  <th>{L('Project / Cluster', 'Project / Cluster')}</th>
+                  <th>{L('Media Galeri', 'Media Gallery')}</th>
+                  <th>{L('Inventori Unit', 'Unit Inventory')}</th>
+                  <th>{L('Estimasi Harga & Spesifikasi', 'Estimated Price & Specs')}</th>
+                  <th class="text-right">{L('Tindakan', 'Actions')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -989,8 +1047,11 @@ export default function Dashboard(props) {
                     <tr>
                       <td colSpan="5" class="empty-table-cell">
                         {isLoading()
-                          ? 'Sedang memuat data dari server...'
-                          : 'Belum ada project properti. Klik "Tambah Project" untuk memulai.'}
+                          ? L('Sedang memuat data dari server...', 'Loading data from server...')
+                          : L(
+                              'Belum ada project properti. Klik "Tambah Project" untuk memulai.',
+                              'No property projects yet. Click "Add Project" to get started.'
+                            )}
                       </td>
                     </tr>
                   }
@@ -998,7 +1059,6 @@ export default function Dashboard(props) {
                   {(project) => {
                     const units = () => project.units || [];
                     const photos = () => project.photos || (project.img ? [project.img] : []);
-                    const videos = () => project.videos || [];
                     const isExpanded = () => !!expandedProjects()[project.id];
 
                     return (
@@ -1009,7 +1069,7 @@ export default function Dashboard(props) {
                               <button
                                 class="expand-btn"
                                 onClick={() => toggleExpandProject(project.id)}
-                                title="Tampilkan Unit"
+                                title={L('Tampilkan Unit', 'Show Units')}
                               >
                                 <Show when={isExpanded()} fallback={<SvgIcon.Plus />}>
                                   <SvgIcon.Minus />
@@ -1031,25 +1091,32 @@ export default function Dashboard(props) {
                           <td>
                             <div class="media-badges">
                               <span class="media-pill">
-                                <SvgIcon.Image /> {photos().length} Foto
+                                <SvgIcon.Image /> {photos().length} {L('Foto', 'Photos')}
                               </span>
                             </div>
                           </td>
                           <td>
                             <div class="unit-summary">
-                              <strong>{units().length} Tipe Unit</strong>
+                              <strong>
+                                {units().length} {L('Tipe Unit', units().length === 1 ? 'Unit Type' : 'Unit Types')}
+                              </strong>
                               <span
                                 class="unit-link"
                                 onClick={() => toggleExpandProject(project.id)}
                               >
-                                {isExpanded() ? 'Tutup rincian unit' : 'Lihat rincian unit'}
+                                {isExpanded()
+                                  ? L('Tutup rincian unit', 'Hide unit details')
+                                  : L('Lihat rincian unit', 'View unit details')}
                               </span>
                             </div>
                           </td>
                           <td class="price-col">
                             <div>{project.priceRange || project.price || '-'}</div>
                             <div class="price-col-sub">
-                              {project.bedsRange || '-'} KT • {project.bathsRange || '-'} KM • {project.carportRange || 1} Carport
+                              {project.bedsRange || '-'} {L('KT', 'BR')} • {project.bathsRange || '-'} {L('KM', 'BA')}
+                              <Show when={project.carportRange}>
+                                {' '}• {project.carportRange} Carport
+                              </Show>
                             </div>
                           </td>
                           <td class="td-actions">
@@ -1061,14 +1128,14 @@ export default function Dashboard(props) {
                             </button>
                             <button
                               class="btn-icon edit"
-                              title="Edit Project & Media"
+                              title={L('Edit Project & Media', 'Edit Project & Media')}
                               onClick={() => openEditProjectModal(project, false)}
                             >
                               <SvgIcon.Edit />
                             </button>
                             <button
                               class="btn-icon delete"
-                              title="Hapus Project"
+                              title={L('Hapus Project', 'Delete Project')}
                               onClick={() => handleDeleteProject(project.id)}
                             >
                               <SvgIcon.Trash />
@@ -1082,13 +1149,13 @@ export default function Dashboard(props) {
                               <div class="units-drawer">
                                 <div class="units-drawer-header">
                                   <span>
-                                    Daftar Unit di <strong>{project.name}</strong> ({units().length})
+                                    {L('Daftar Unit di', 'Units in')} <strong>{project.name}</strong> ({units().length})
                                   </span>
                                   <button
                                     class="btn-xs-primary"
                                     onClick={() => openEditProjectModal(project, true)}
                                   >
-                                    <SvgIcon.Plus /> Tambah Unit Baru
+                                    <SvgIcon.Plus /> {L('Tambah Unit Baru', 'Add New Unit')}
                                   </button>
                                 </div>
 
@@ -1096,7 +1163,10 @@ export default function Dashboard(props) {
                                   when={units().length > 0}
                                   fallback={
                                     <div class="empty-units">
-                                      Belum ada tipe unit di project ini. Klik "Tambah Unit Baru" untuk menambahkan.
+                                      {L(
+                                        'Belum ada tipe unit di project ini. Klik "Tambah Unit Baru" untuk menambahkan.',
+                                        'No unit types in this project yet. Click "Add New Unit" to add one.'
+                                      )}
                                     </div>
                                   }
                                 >
@@ -1109,28 +1179,30 @@ export default function Dashboard(props) {
                                               <div class="unit-item-title">
                                                 <strong>{u.name}</strong>
                                                 <span class={`badge ${getStatusColor(u.status)}`}>
-                                                  {u.status || 'Tersedia'}
+                                                  {translateStatus(u.status)}
                                                 </span>
                                               </div>
                                               <div class="unit-item-specs">
-                                                <span>LT: {u.landArea || '-'} m²</span>
+                                                <span>{L('LT', 'Land')}: {u.landArea || '-'} m²</span>
                                                 <span>•</span>
-                                                <span>LB: {u.buildArea || '-'} m²</span>
+                                                <span>{L('LB', 'Bldg')}: {u.buildArea || '-'} m²</span>
                                                 <span>•</span>
                                                 <span class="spec-with-icon">
-                                                  <SvgIcon.Bed /> {u.beds} KT
+                                                  <SvgIcon.Bed /> {u.beds} {L('KT', 'BR')}
                                                 </span>
                                                 <span>•</span>
                                                 <span class="spec-with-icon">
-                                                  <SvgIcon.Bath /> {u.baths} KM
+                                                  <SvgIcon.Bath /> {u.baths} {L('KM', 'BA')}
                                                 </span>
-                                                <span>•</span>
-                                                <span class="spec-with-icon">
-                                                  <SvgIcon.Car /> {u.carport ?? 1} Carport
-                                                </span>
+                                                <Show when={Number(u.carport) > 0}>
+                                                  <span>•</span>
+                                                  <span class="spec-with-icon">
+                                                    <SvgIcon.Car /> {Number(u.carport)} Carport
+                                                  </span>
+                                                </Show>
                                               </div>
                                               <Show when={u.description}>
-                                                <p class="unit-item-desc">{u.description}</p>
+                                                <p class="unit-item-desc">{tr(u.description)}</p>
                                               </Show>
                                             </div>
                                             <div class="unit-item-right">
@@ -1140,7 +1212,7 @@ export default function Dashboard(props) {
                                                   class="btn-text"
                                                   onClick={() => openEditProjectModal(project, false)}
                                                 >
-                                                  Kelola
+                                                  {L('Kelola', 'Manage')}
                                                 </button>
                                                 <button
                                                   class="btn-text danger"
@@ -1148,7 +1220,7 @@ export default function Dashboard(props) {
                                                     handleDeleteUnitFromTable(project, u.id)
                                                   }
                                                 >
-                                                  Hapus
+                                                  {L('Hapus', 'Delete')}
                                                 </button>
                                               </div>
                                             </div>
@@ -1174,20 +1246,23 @@ export default function Dashboard(props) {
         <Show when={adminView() === 'logs'}>
           <div class="workspace-header">
             <div>
-              <h1 class="page-title">Log Aktivitas Sistem</h1>
+              <h1 class="page-title">{L('Log Aktivitas Sistem', 'System Activity Logs')}</h1>
               <p class="page-subtitle">
-                Transparansi operasional penuh — seluruh Super Admin dan Admin dapat memantau riwayat CRUD & autentikasi secara real-time.
+                {L(
+                  'Transparansi operasional penuh — seluruh Super Admin dan Admin dapat memantau riwayat CRUD & autentikasi secara real-time.',
+                  'Full operational transparency — monitor CRUD changes and authentication history in real time.'
+                )}
               </p>
             </div>
             <Show when={isSuperAdmin()}>
               <div class="log-filter-pills">
                 <For
                   each={[
-                    { key: 'ALL', label: `Semua (${(props.activityLogs || []).length})` },
-                    { key: 'CRUD', label: 'Proyek & Unit' },
-                    { key: 'KNOWLEDGE', label: 'Knowledge AI' },
-                    { key: 'TEAM', label: 'Tim & Akses' },
-                    { key: 'AUTH', label: 'Sesi Login' }
+                    { key: 'ALL', label: L(`Semua (${(props.activityLogs || []).length})`, `All (${(props.activityLogs || []).length})`) },
+                    { key: 'CRUD', label: L('Proyek & Unit', 'Projects & Units') },
+                    { key: 'KNOWLEDGE', label: L('Knowledge AI', 'AI Knowledge') },
+                    { key: 'TEAM', label: L('Tim & Akses', 'Team & Access') },
+                    { key: 'AUTH', label: L('Sesi Login', 'Login Sessions') }
                   ]}
                 >
                   {(item) => (
@@ -1206,10 +1281,9 @@ export default function Dashboard(props) {
             </Show>
           </div>
 
-          {/* FILTER RANGE TANGGAL LOG AKTIVITAS */}
           <div class="log-date-filter-bar">
             <div class="log-date-field">
-              <label>Dari Tanggal:</label>
+              <label>{L('Dari Tanggal:', 'From Date:')}</label>
               <input
                 type="date"
                 value={logDateFrom()}
@@ -1221,7 +1295,7 @@ export default function Dashboard(props) {
               />
             </div>
             <div class="log-date-field">
-              <label>Sampai Tanggal:</label>
+              <label>{L('Sampai Tanggal:', 'To Date:')}</label>
               <input
                 type="date"
                 value={logDateTo()}
@@ -1242,11 +1316,11 @@ export default function Dashboard(props) {
                   setLogPage(1);
                 }}
               >
-                Reset Tanggal
+                {L('Reset Tanggal', 'Reset Dates')}
               </button>
             </Show>
             <span class="log-count-summary">
-              Menampilkan <strong>{filteredLogs().length}</strong> aktivitas
+              {L('Menampilkan', 'Showing')} <strong>{filteredLogs().length}</strong> {L('aktivitas', 'activities')}
             </span>
           </div>
 
@@ -1254,11 +1328,11 @@ export default function Dashboard(props) {
             <table class="data-table">
               <thead>
                 <tr>
-                  <th>Pelaku (User)</th>
-                  <th>Aksi</th>
-                  <th>Target Objek</th>
-                  <th>Rincian Aktivitas</th>
-                  <th class="text-right">Waktu</th>
+                  <th>{L('Pelaku (User)', 'Actor (User)')}</th>
+                  <th>{L('Aksi', 'Action')}</th>
+                  <th>{L('Target Objek', 'Target Object')}</th>
+                  <th>{L('Rincian Aktivitas', 'Activity Details')}</th>
+                  <th class="text-right">{L('Waktu', 'Timestamp')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -1267,7 +1341,10 @@ export default function Dashboard(props) {
                   fallback={
                     <tr>
                       <td colSpan="5" class="empty-table-cell">
-                        Belum ada aktivitas pada rentang tanggal atau kategori ini.
+                        {L(
+                          'Belum ada aktivitas pada rentang tanggal atau kategori ini.',
+                          'No activities found for this date range or category.'
+                        )}
                       </td>
                     </tr>
                   }
@@ -1294,9 +1371,9 @@ export default function Dashboard(props) {
                         <span class={getActionBadgeClass(log.action)}>{log.action}</span>
                       </td>
                       <td>
-                        <strong class="log-target-text">{log.target}</strong>
+                        <strong class="log-target-text">{tr(log.target)}</strong>
                       </td>
-                      <td class="log-details-cell">{log.details}</td>
+                      <td class="log-details-cell">{tr(log.details)}</td>
                       <td class="text-right log-time-cell">{log.timestamp}</td>
                     </tr>
                   )}
@@ -1304,11 +1381,10 @@ export default function Dashboard(props) {
               </tbody>
             </table>
 
-            {/* PAGINATION LOG AKTIVITAS */}
             <Show when={filteredLogs().length > LOGS_PER_PAGE}>
               <div class="table-pagination-bar">
                 <span class="pagination-info">
-                  Halaman <strong>{logPage()}</strong> dari <strong>{totalLogPages()}</strong>
+                  {L('Halaman', 'Page')} <strong>{logPage()}</strong> {L('dari', 'of')} <strong>{totalLogPages()}</strong>
                 </span>
                 <div class="pagination-controls">
                   <button
@@ -1317,7 +1393,7 @@ export default function Dashboard(props) {
                     disabled={logPage() <= 1}
                     onClick={() => setLogPage((p) => Math.max(1, p - 1))}
                   >
-                    ← Sebelumnya
+                    ← {L('Sebelumnya', 'Previous')}
                   </button>
                   <For each={Array.from({ length: totalLogPages() }, (_, i) => i + 1)}>
                     {(pageNum) => (
@@ -1336,7 +1412,7 @@ export default function Dashboard(props) {
                     disabled={logPage() >= totalLogPages()}
                     onClick={() => setLogPage((p) => Math.min(totalLogPages(), p + 1))}
                   >
-                    Berikutnya →
+                    {L('Berikutnya', 'Next')} →
                   </button>
                 </div>
               </div>
@@ -1347,9 +1423,12 @@ export default function Dashboard(props) {
         <Show when={adminView() === 'team' && isSuperAdmin()}>
           <div class="workspace-header">
             <div>
-              <h1 class="page-title">Kelola Tim & Kredensial Akses</h1>
+              <h1 class="page-title">{L('Kelola Tim & Kredensial Akses', 'Team & Access Credentials')}</h1>
               <p class="page-subtitle">
-                Buat akun Admin atau Agent baru secara instan tanpa perlu mereka registrasi mandiri.
+                {L(
+                  'Buat akun Admin atau Agent baru secara instan tanpa perlu mereka registrasi mandiri.',
+                  'Provision new Admin or Agent accounts instantly without self-registration.'
+                )}
               </p>
             </div>
           </div>
@@ -1359,21 +1438,25 @@ export default function Dashboard(props) {
               <div class="card-section-title">
                 <div class="bento-icon-box"><SvgIcon.Key /></div>
                 <div>
-                  <h3>{editingAccountId() ? 'Edit Kredensial Akun' : 'Buat Kredensial Baru'}</h3>
+                  <h3>
+                    {editingAccountId()
+                      ? L('Edit Kredensial Akun', 'Edit Account Credentials')
+                      : L('Buat Kredensial Baru', 'Create New Credentials')}
+                  </h3>
                   <p>
                     {editingAccountId()
-                      ? 'Perbarui data nama, email, password, atau level otoritas akun.'
-                      : 'Akun yang dibuat bisa langsung login di halaman utama.'}
+                      ? L('Perbarui data nama, email, password, atau level otoritas akun.', 'Update name, email, password, or access role.')
+                      : L('Akun yang dibuat bisa langsung login di halaman utama.', 'Created accounts can immediately sign in from the Agent Portal.')}
                   </p>
                 </div>
               </div>
 
               <form onSubmit={handleCreateAccount} class="credential-form">
                 <div class="input-group">
-                  <label>Nama Lengkap Admin / Agent</label>
+                  <label>{L('Nama Lengkap Admin / Agent', 'Full Name (Admin / Agent)')}</label>
                   <input
                     type="text"
-                    placeholder="Cth: Budi Santoso"
+                    placeholder={L('Cth: Budi Santoso', 'e.g. Budi Santoso')}
                     value={newAccountForm.name}
                     onInput={(e) => setNewAccountForm('name', e.currentTarget.value)}
                     required
@@ -1381,17 +1464,17 @@ export default function Dashboard(props) {
                 </div>
 
                 <div class="input-group">
-                  <label>Jabatan / Divisi</label>
+                  <label>{L('Jabatan / Divisi', 'Title / Department')}</label>
                   <input
                     type="text"
-                    placeholder="Cth: Senior Marketing Agent"
+                    placeholder={L('Cth: Senior Marketing Agent', 'e.g. Senior Marketing Agent')}
                     value={newAccountForm.title}
                     onInput={(e) => setNewAccountForm('title', e.currentTarget.value)}
                   />
                 </div>
 
                 <div class="input-group">
-                  <label>Email Login</label>
+                  <label>{L('Email Login', 'Login Email')}</label>
                   <input
                     type="email"
                     placeholder="budi@jakurban.com"
@@ -1402,10 +1485,10 @@ export default function Dashboard(props) {
                 </div>
 
                 <div class="input-group">
-                  <label>Nomor WhatsApp Agent (Untuk URL Referral Unik)</label>
+                  <label>{L('Nomor WhatsApp Agent (Untuk URL Referral Unik)', 'Agent WhatsApp Number (For Unique Referral URL)')}</label>
                   <input
                     type="text"
-                    placeholder="Cth: 081234567890"
+                    placeholder={L('Cth: 081234567890', 'e.g. 081234567890')}
                     value={newAccountForm.phone}
                     onInput={(e) => setNewAccountForm('phone', e.currentTarget.value)}
                     required
@@ -1413,11 +1496,11 @@ export default function Dashboard(props) {
                 </div>
 
                 <div class="input-group">
-                  <label>Password Login</label>
+                  <label>{L('Password Login', 'Login Password')}</label>
                   <div class="password-generator-row">
                     <input
                       type="text"
-                      placeholder="Masukkan atau generate password"
+                      placeholder={L('Masukkan atau generate password', 'Enter or generate a password')}
                       value={newAccountForm.password}
                       onInput={(e) => setNewAccountForm('password', e.currentTarget.value)}
                       required
@@ -1433,25 +1516,32 @@ export default function Dashboard(props) {
                 </div>
 
                 <div class="input-group">
-                  <label>Level Otoritas (Role)</label>
+                  <label>{L('Level Otoritas (Role)', 'Access Role')}</label>
                   <select
                     value={newAccountForm.role}
                     onChange={(e) => setNewAccountForm('role', e.currentTarget.value)}
                   >
-                    <option value="ADMIN">ADMIN / AGENT (Kelola Proyek, Unit & Lihat Log)</option>
-                    <option value="SUPER_ADMIN">SUPER ADMIN (Akses Penuh + Kelola Tim)</option>
+                    <option value="ADMIN">
+                      {L('ADMIN / AGENT (Kelola Proyek, Unit & Lihat Log)', 'ADMIN / AGENT (Manage Projects, Units & View Logs)')}
+                    </option>
+                    <option value="SUPER_ADMIN">
+                      {L('SUPER ADMIN (Akses Penuh + Kelola Tim)', 'SUPER ADMIN (Full Access + Team & AI Management)')}
+                    </option>
                   </select>
                 </div>
 
                 <div class="cred-form-actions">
                   <Show when={editingAccountId()}>
                     <button type="button" class="btn-ghost flex-1" onClick={handleCancelEditAccount}>
-                      Batal Edit
+                      {L('Batal Edit', 'Cancel Edit')}
                     </button>
                   </Show>
                   <button type="submit" class="btn-primary flex-2">
-                    <Show when={editingAccountId()} fallback={<><SvgIcon.Plus /> Aktifkan Kredensial Akun</>}>
-                      <SvgIcon.Edit /> Simpan Perubahan
+                    <Show
+                      when={editingAccountId()}
+                      fallback={<><SvgIcon.Plus /> {L('Aktifkan Kredensial Akun', 'Activate Account')}</>}
+                    >
+                      <SvgIcon.Edit /> {L('Simpan Perubahan', 'Save Changes')}
                     </Show>
                   </button>
                 </div>
@@ -1461,18 +1551,18 @@ export default function Dashboard(props) {
             <div class="table-container">
               <div class="table-card-header">
                 <div>
-                  <h3>Daftar Akun Aktif ({(props.accounts || []).length})</h3>
-                  <p>Salin kredensial untuk dibagikan langsung kepada tim Anda.</p>
+                  <h3>{L('Daftar Akun Aktif', 'Active Accounts')} ({(props.accounts || []).length})</h3>
+                  <p>{L('Salin kredensial untuk dibagikan langsung kepada tim Anda.', 'Copy credentials to share directly with your team.')}</p>
                 </div>
               </div>
 
               <table class="data-table">
                 <thead>
                   <tr>
-                    <th>Nama & Jabatan</th>
-                    <th>Email & Password</th>
-                    <th>Otoritas</th>
-                    <th class="text-right">Aksi</th>
+                    <th>{L('Nama & Jabatan', 'Name & Title')}</th>
+                    <th>{L('Email & Password', 'Email & Password')}</th>
+                    <th>{L('Otoritas', 'Role')}</th>
+                    <th class="text-right">{L('Aksi', 'Actions')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1491,7 +1581,7 @@ export default function Dashboard(props) {
                               </div>
                               <div class="actor-info">
                                 <strong>
-                                  {acc.name} {isSelf() ? '(Anda)' : ''}
+                                  {acc.name} {isSelf() ? L('(Anda)', '(You)') : ''}
                                 </strong>
                                 <span>{acc.title || 'Internal Team'}</span>
                               </div>
@@ -1506,7 +1596,7 @@ export default function Dashboard(props) {
                                   type="button"
                                   class="icon-Action-tiny"
                                   onClick={() => togglePasswordVisibility(acc.id)}
-                                  title={isPassShown() ? 'Sembunyikan' : 'Lihat Password'}
+                                  title={isPassShown() ? L('Sembunyikan', 'Hide') : L('Lihat Password', 'Show Password')}
                                 >
                                   <Show when={isPassShown()} fallback={<SvgIcon.Eye />}>
                                     <SvgIcon.EyeOff />
@@ -1526,16 +1616,19 @@ export default function Dashboard(props) {
                               type="button"
                               class="btn-sm-outline"
                               onClick={() => copyAccountCredentials(acc)}
-                              title="Salin Email & Password"
+                              title={L('Salin Email & Password', 'Copy Email & Password')}
                             >
-                              <Show when={copiedId() === acc.id} fallback={<><SvgIcon.Copy /> Salin</>}>
-                                <SvgIcon.Check /> Tersalin
+                              <Show
+                                when={copiedId() === acc.id}
+                                fallback={<><SvgIcon.Copy /> {L('Salin', 'Copy')}</>}
+                              >
+                                <SvgIcon.Check /> {L('Tersalin', 'Copied')}
                               </Show>
                             </button>
                             <button
                               type="button"
                               class="btn-icon edit"
-                              title="Edit Kredensial Akun"
+                              title={L('Edit Kredensial Akun', 'Edit Credentials')}
                               onClick={() => handleStartEditAccount(acc)}
                             >
                               <SvgIcon.Edit />
@@ -1544,24 +1637,27 @@ export default function Dashboard(props) {
                               <button
                                 type="button"
                                 class="btn-icon delete"
-                                title="Cabut Akses Akun"
+                                title={L('Cabut Akses Akun', 'Revoke Account')}
                                 onClick={() => handleRemoveAccount(acc)}
                               >
                                 <SvgIcon.Trash />
                               </button>
                             </Show>
-                              <button
-                                type="button"
-                                class="btn-sm-outline"
-                                onClick={() => {
-                                  const link = buildAgentReferralUrl(acc);
-                                  navigator.clipboard?.writeText(link);
-                                  alert(`Link khusus Agent ${acc.name} berhasil disalin:\n${link}\n\nKonsumen yang membuka link ini akan otomatis melihat nomor WA ${formatWaDisplay(acc.phone)} di halaman Property & Unit Detail.`);
-                                }}
-                                title="Salin URL Katalog Khusus Agent Ini"
-                              >
-                                🔗 Link URL Agent
-                              </button>
+                            <button
+                              type="button"
+                              class="btn-sm-outline"
+                              onClick={() => {
+                                const link = buildAgentReferralUrl(acc);
+                                navigator.clipboard?.writeText(link);
+                                alert(L(
+                                  `Link khusus Agent ${acc.name} berhasil disalin:\n${link}\n\nKonsumen yang membuka link ini akan otomatis melihat nomor WA ${formatWaDisplay(acc.phone)} di halaman Property & Unit Detail.`,
+                                  `Unique referral link for ${acc.name} copied:\n${link}\n\nVisitors using this link will automatically connect to WhatsApp ${formatWaDisplay(acc.phone)} on Property & Unit Detail pages.`
+                                ));
+                              }}
+                              title={L('Salin URL Katalog Khusus Agent Ini', 'Copy Agent Referral URL')}
+                            >
+                              🔗 {L('Link URL Agent', 'Agent URL')}
+                            </button>
                           </td>
                         </tr>
                       );
@@ -1572,9 +1668,11 @@ export default function Dashboard(props) {
             </div>
           </div>
         </Show>
+
         <Show when={adminView() === 'knowledge' && isSuperAdmin()}>
           <KnowledgeBaseManager addActivityLog={props.addActivityLog} />
         </Show>
+
         <Show when={adminView() === 'homepage' && isSuperAdmin()}>
           <HomepageManager
             homepageConfig={props.homepageConfig}

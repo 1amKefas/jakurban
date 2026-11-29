@@ -1,6 +1,8 @@
 import { createSignal, onMount, For } from 'solid-js';
 import { createStore } from 'solid-js/store';
 import { apiService } from '../../services/api';
+import { L } from '../../utils/i18n';
+import { tr } from '../../utils/autoTranslate';
 
 const PDFJS_CDN = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
 const PDFJS_WORKER_CDN = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
@@ -266,9 +268,10 @@ export default function KnowledgeBaseManager(props) {
         setForm('content', extracted);
       } else {
         setForm('content', '');
-        alert(
-          `File "${file.name}" berupa gambar/scan tanpa lapisan teks digital. Silakan ketik atau tempelkan rincian unit/harga dari brosur tersebut pada kolom Isi Teks di bawah.`
-        );
+        alert(L(
+          `File "${file.name}" berupa gambar/scan tanpa lapisan teks digital. Silakan ketik atau tempelkan rincian unit/harga dari brosur tersebut pada kolom Isi Teks di bawah.`,
+          `File "${file.name}" appears to be an image/scan without selectable text. Please type or paste the unit/pricing details into the content field below.`
+        ));
       }
     } finally {
       setIsExtracting(false);
@@ -282,12 +285,15 @@ export default function KnowledgeBaseManager(props) {
     const cleanContent = form.content.trim();
 
     if (!cleanTitle || !cleanContent) {
-      alert('Judul dan Isi Pengetahuan wajib diisi!');
+      alert(L('Judul dan Isi Pengetahuan wajib diisi!', 'Document Title and Content are required!'));
       return;
     }
 
     if (cleanContent.startsWith('[Lampiran File:')) {
-      alert('Isi dokumen masih berupa teks placeholder. Silakan unggah ulang file atau isi rincian teks pengetahuan terlebih dahulu.');
+      alert(L(
+        'Isi dokumen masih berupa teks placeholder. Silakan unggah ulang file atau isi rincian teks pengetahuan terlebih dahulu.',
+        'Document content is still placeholder text. Please re-upload the file or enter the knowledge text first.'
+      ));
       return;
     }
 
@@ -314,7 +320,10 @@ export default function KnowledgeBaseManager(props) {
   };
 
   const handleDelete = async (doc) => {
-    if (!window.confirm(`Hapus dokumen "${doc.title}" dari Knowledge Base AI?`)) return;
+    if (!window.confirm(L(
+      `Hapus dokumen "${doc.title}" dari Knowledge Base AI?`,
+      `Delete document "${doc.title}" from the AI Knowledge Base?`
+    ))) return;
     try {
       await apiService.deleteKnowledgeDoc(doc.id);
     } catch {}
@@ -331,9 +340,12 @@ export default function KnowledgeBaseManager(props) {
     <div>
       <div class="workspace-header">
         <div>
-          <h1 class="page-title">Knowledge Base AI (Embed Dokumen Perusahaan)</h1>
+          <h1 class="page-title">{L('Knowledge Base AI (Embed Dokumen Perusahaan)', 'AI Knowledge Base (Embed Company Docs)')}</h1>
           <p class="page-subtitle">
-            Otoritas Super Admin — Unggah file Pricelist PDF (.pdf), Word (.docx), Excel/CSV (.xlsx/.csv), atau SOP Perusahaan agar seluruh daftar unit & aturan langsung dipahami Chatbot RAG.
+            {L(
+              'Otoritas Super Admin — Unggah file Pricelist PDF (.pdf), Word (.docx), Excel/CSV (.xlsx/.csv), atau SOP Perusahaan agar seluruh daftar unit & aturan langsung dipahami Chatbot RAG.',
+              'Super Admin Authority — Upload PDF pricelists (.pdf), Word (.docx), Excel/CSV (.xlsx/.csv), or company SOPs so the RAG Chatbot indexes and answers accurately.'
+            )}
           </p>
         </div>
       </div>
@@ -342,14 +354,14 @@ export default function KnowledgeBaseManager(props) {
         <div class="team-form-card">
           <div class="card-section-title">
             <div>
-              <h3>Unggah & Embed Dokumen Baru</h3>
-              <p>Teks & tabel dari dokumen akan diekstrak otomatis dan di-embed ke memori RAG.</p>
+              <h3>{L('Unggah & Embed Dokumen Baru', 'Upload & Embed New Document')}</h3>
+              <p>{L('Teks & tabel dari dokumen akan diekstrak otomatis dan di-embed ke memori RAG.', 'Text & tables are automatically extracted and embedded into RAG vector memory.')}</p>
             </div>
           </div>
 
           <form onSubmit={handleSubmit} class="credential-form">
             <div class="input-group">
-              <label>Pilih File (PDF .pdf, Word .docx, Excel .xlsx, CSV, atau TXT)</label>
+              <label>{L('Pilih File (PDF .pdf, Word .docx, Excel .xlsx, CSV, atau TXT)', 'Select File (PDF .pdf, Word .docx, Excel .xlsx, CSV, or TXT)')}</label>
               <label class="upload-dropzone block-dropzone">
                 <input
                   type="file"
@@ -359,19 +371,19 @@ export default function KnowledgeBaseManager(props) {
                 />
                 <span>
                   {isExtracting()
-                    ? 'Mengekstrak isi tabel & teks dari file...'
+                    ? L('Mengekstrak isi tabel & teks dari file...', 'Extracting tables & text from file...')
                     : form.fileName
-                    ? `File Terpilih: ${form.fileName}`
-                    : '+ Klik untuk Pilih File dari Perangkat'}
+                    ? `${L('File Terpilih:', 'Selected File:')} ${form.fileName}`
+                    : L('+ Klik untuk Pilih File dari Perangkat', '+ Click to Select File from Device')}
                 </span>
               </label>
             </div>
 
             <div class="input-group">
-              <label>Judul Dokumen / Topik Pengetahuan *</label>
+              <label>{L('Judul Dokumen / Topik Pengetahuan *', 'Document Title / Knowledge Topic *')}</label>
               <input
                 type="text"
-                placeholder="Cth: Pricelist Lengkap Cluster Setiabudi (Semua Unit)"
+                placeholder={L('Cth: Pricelist Lengkap Cluster Setiabudi (Semua Unit)', 'e.g. Complete Pricelist for Cluster Setiabudi')}
                 value={form.title}
                 onInput={(e) => setForm('title', e.currentTarget.value)}
                 required
@@ -379,23 +391,26 @@ export default function KnowledgeBaseManager(props) {
             </div>
 
             <div class="input-group">
-              <label>Kategori</label>
+              <label>{L('Kategori', 'Category')}</label>
               <select
                 value={form.category}
                 onChange={(e) => setForm('category', e.currentTarget.value)}
               >
-                <option value="Aturan KPR & Legalitas">Aturan KPR & Legalitas (SHM/PBG)</option>
-                <option value="Pricelist & Cara Bayar">Pricelist, Promo & Cara Bayar</option>
-                <option value="Spesifikasi Teknis Bangunan">Spesifikasi Teknis Material Bangunan</option>
-                <option value="SOP & Profil Perusahaan">SOP & Informasi Umum Perusahaan</option>
+                <option value="Aturan KPR & Legalitas">{L('Aturan KPR & Legalitas (SHM/PBG)', 'Mortgage Rules & Legal Titles (SHM/PBG)')}</option>
+                <option value="Pricelist & Cara Bayar">{L('Pricelist, Promo & Cara Bayar', 'Pricelist, Promos & Payment Schemes')}</option>
+                <option value="Spesifikasi Teknis Bangunan">{L('Spesifikasi Teknis Material Bangunan', 'Building Material Specifications')}</option>
+                <option value="SOP & Profil Perusahaan">{L('SOP & Informasi Umum Perusahaan', 'Company SOP & Profile')}</option>
               </select>
             </div>
 
             <div class="input-group">
-              <label>Isi Teks / Hasil Ekstraksi Dokumen (Siap Di-Embed) *</label>
+              <label>{L('Isi Teks / Hasil Ekstraksi Dokumen (Siap Di-Embed) *', 'Extracted Text / Document Content (Ready to Embed) *')}</label>
               <textarea
                 rows="8"
-                placeholder="Isi tabel unit, harga, dan teks dokumen yang diekstrak akan muncul otomatis di sini. Anda juga dapat menyuntingnya sebelum disimpan..."
+                placeholder={L(
+                  'Isi tabel unit, harga, dan teks dokumen yang diekstrak akan muncul otomatis di sini. Anda juga dapat menyuntingnya sebelum disimpan...',
+                  'Extracted unit tables, pricing, and text will appear here automatically. You can review or edit before saving...'
+                )}
                 value={form.content}
                 onInput={(e) => setForm('content', e.currentTarget.value)}
                 required
@@ -407,7 +422,9 @@ export default function KnowledgeBaseManager(props) {
               class="btn-primary full-width-btn"
               disabled={isSubmitting() || isExtracting()}
             >
-              {isSubmitting() ? 'Meng-embed ke RAG...' : 'Simpan & Embed ke Chatbot RAG'}
+              {isSubmitting()
+                ? L('Meng-embed ke RAG...', 'Embedding into RAG...')
+                : L('Simpan & Embed ke Chatbot RAG', 'Save & Embed into RAG Chatbot')}
             </button>
           </form>
         </div>
@@ -415,18 +432,18 @@ export default function KnowledgeBaseManager(props) {
         <div class="table-container">
           <div class="table-card-header">
             <div>
-              <h3>Dokumen Aktif di Memori RAG ({docs().length})</h3>
-              <p>Seluruh dokumen di bawah ini otomatis menjadi rujukan jawaban instan JakUrban AI.</p>
+              <h3>{L('Dokumen Aktif di Memori RAG', 'Active Documents in RAG Memory')} ({docs().length})</h3>
+              <p>{L('Seluruh dokumen di bawah ini otomatis menjadi rujukan jawaban instan JakUrban AI.', 'All documents below serve as verified references for JakHome AI.')}</p>
             </div>
           </div>
 
           <table class="data-table">
             <thead>
               <tr>
-                <th>Judul & File</th>
-                <th>Kategori</th>
-                <th>Cuplikan Isi</th>
-                <th class="text-right">Aksi</th>
+                <th>{L('Judul & File', 'Title & File')}</th>
+                <th>{L('Kategori', 'Category')}</th>
+                <th>{L('Cuplikan Isi', 'Content Snippet')}</th>
+                <th class="text-right">{L('Aksi', 'Action')}</th>
               </tr>
             </thead>
             <tbody>
@@ -435,7 +452,10 @@ export default function KnowledgeBaseManager(props) {
                 fallback={
                   <tr>
                     <td colSpan="4" class="empty-table-cell">
-                      Belum ada dokumen tambahan yang di-embed. Unggah file di sebelah kiri untuk memulai.
+                      {L(
+                        'Belum ada dokumen tambahan yang di-embed. Unggah file di sebelah kiri untuk memulai.',
+                        'No additional documents embedded yet. Upload a file on the left to get started.'
+                      )}
                     </td>
                   </tr>
                 }
@@ -443,16 +463,16 @@ export default function KnowledgeBaseManager(props) {
                 {(doc) => (
                   <tr>
                     <td>
-                      <strong>{doc.title}</strong>
+                      <strong>{tr(doc.title)}</strong>
                       <div class="kb-doc-meta">
-                        {doc.fileName || 'Input Teks'} • {doc.createdAt}
+                        {doc.fileName || L('Input Teks', 'Text Input')} • {doc.createdAt}
                       </div>
                     </td>
                     <td>
-                      <span class="role-pill admin">{doc.category}</span>
+                      <span class="role-pill admin">{tr(doc.category)}</span>
                     </td>
                     <td class="kb-doc-snippet">
-                      {truncateSnippet(doc.content)}
+                      {tr(truncateSnippet(doc.content))}
                     </td>
                     <td class="td-actions">
                       <button
@@ -460,7 +480,7 @@ export default function KnowledgeBaseManager(props) {
                         class="btn-sm-outline btn-danger-outline"
                         onClick={() => handleDelete(doc)}
                       >
-                        Hapus
+                        {L('Hapus', 'Delete')}
                       </button>
                     </td>
                   </tr>
