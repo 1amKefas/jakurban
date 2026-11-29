@@ -9,7 +9,7 @@ import {
 import { getFallbackBotResponse, getInitialChatGreeting } from '../constants/defaultData';
 import { Icons } from '../components/common/Icons';
 import ChatMarkdown from '../components/common/ChatMarkdown';
-import chatbotLogo from '../assets/img/JakHome AI.PNG';
+import chatbotLogo from '../assets/img/jakhome-ai.png';
 import '../styles/chatbot.css';
 import { t, isEn } from '../utils/i18n';
 

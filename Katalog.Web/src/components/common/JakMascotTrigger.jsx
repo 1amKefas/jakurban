@@ -1,5 +1,5 @@
 import { createSignal, createMemo, createEffect, onMount, onCleanup, Show } from 'solid-js';
-import chatbotLogo from '../../assets/img/JakHome AI.PNG';
+import chatbotLogo from '../../assets/img/jakhome-ai.png';
 import { isEn } from '../../utils/i18n';
 
 let cachedCutoutDataUrl = null;
