@@ -4,7 +4,8 @@ import { DEFAULT_COVER_IMG } from '../constants/defaultData';
 import { getStatusColor } from '../utils/formatters';
 import { formatPublicLocation } from '../services/api';
 import KprSimulator from '../components/catalog/KprSimulator';
-import { t, isEn, getActiveAgentContact } from '../utils/i18n';
+import { t, isEn, getActiveAgentContact, translateStatus } from '../utils/i18n';
+import { tr } from '../utils/autoTranslate';
 
 const parseInlineFormatting = (lineText) => {
   const tokenRegex = /(\*\*[^*]+\*\*|\*[^*]+\*|\[[^\]]+\]\([^)]+\)|https?:\/\/[^\s<]+)/g;
@@ -311,6 +312,23 @@ export default function PropertyDetail(props) {
   });
   const units = createMemo(() => (Array.isArray(property().units) ? property().units : []));
 
+  const carportRangeText = createMemo(() => {
+    const list = units();
+    if (list.length > 0) {
+      const nums = list
+        .map((u) => Number(u.carport ?? 0))
+        .filter((v) => !Number.isNaN(v) && v >= 0);
+      if (!nums.length || Math.max(...nums) <= 0) return '';
+      const min = Math.min(...nums);
+      const max = Math.max(...nums);
+      return min === max ? `${min}` : `${min} - ${max}`;
+    }
+    const val = Number(property().carport ?? 0);
+    return val > 0 ? `${val}` : '';
+  });
+
+  const hasAnyCarport = createMemo(() => Boolean(carportRangeText()));
+
   const range = (key, fallbackVal = '-') => {
     const list = units();
     if (!list.length) return property()[key] || fallbackVal;
@@ -363,8 +381,11 @@ export default function PropertyDetail(props) {
               <div class="specs-grid">
                 <div class="spec-item"><Icons.Bed /> {property().bedsRange || range('beds', 2)} {t('bedsLabel')}</div>
                 <div class="spec-item"><Icons.Bath /> {property().bathsRange || range('baths', 1)} {t('bathsLabel')}</div>
-                <div class="spec-item"><Icons.Car /> {property().carportRange || range('carport', 1)} {t('carportLabel')}</div>
+                <Show when={hasAnyCarport()}>
+                  <div class="spec-item"><Icons.Car /> {carportRangeText()} {t('carportLabel')}</div>
+                </Show>
                 <div class="spec-item"><Icons.Land /> {property().landAreaRange || range('landArea', 90)} {t('landAreaLabel')}</div>
+                <div class="spec-item"><Icons.BuildingArea /> {property().buildAreaRange || range('buildArea', '-')} {t('buildAreaLabel')}</div>
                 <div class="spec-item"><Icons.Electricity /> {property().electricity || 2200} {t('electricityLabel')}</div>
               </div>
 
@@ -372,7 +393,7 @@ export default function PropertyDetail(props) {
                 {t('propDescHeading')}
               </h3>
               <RichTextContent
-                text={property().description}
+                text={tr(property().description)}
                 fallback={
                   isEn()
                     ? 'Exclusive residential cluster in a strategic Jakarta location with integrated facilities.'
@@ -423,10 +444,27 @@ export default function PropertyDetail(props) {
                           <tr>
                             <th>{t('tablePhoto')}</th>
                             <th>{t('tableUnit')}</th>
-                            <th><span class="units-ic"><Icons.Bed /> {t('bedsLabel')}</span></th>
-                            <th><span class="units-ic"><Icons.Bath /> {t('bathsLabel')}</span></th>
-                            <th><span class="units-ic"><Icons.Car /> {t('carportLabel')}</span></th>
-                            <th>{t('tableLand')}</th>
+                            <th class="th-icon-only" title={t('bedsLabel')} aria-label={t('bedsLabel')}>
+                              <span class="units-ic"><Icons.Bed /></span>
+                            </th>
+                            <th class="th-icon-only" title={t('bathsLabel')} aria-label={t('bathsLabel')}>
+                              <span class="units-ic"><Icons.Bath /></span>
+                            </th>
+                            <Show when={hasAnyCarport()}>
+                              <th class="th-icon-only" title={t('carportLabel')} aria-label={t('carportLabel')}>
+                                <span class="units-ic"><Icons.Car /></span>
+                              </th>
+                            </Show>
+                            <th class="th-icon-only" title={t('tableLand')} aria-label={t('tableLand')}>
+                              <span class="units-ic"><Icons.Land /></span>
+                            </th>
+                            <th
+                              class="th-icon-only"
+                              title={isEn() ? 'Building Area' : 'Luas Bangunan'}
+                              aria-label={isEn() ? 'Building Area' : 'Luas Bangunan'}
+                            >
+                              <span class="units-ic"><Icons.BuildingArea /></span>
+                            </th>
                             <th>{t('tableStatus')}</th>
                             <th>{t('tablePrice')}</th>
                           </tr>
@@ -455,13 +493,16 @@ export default function PropertyDetail(props) {
                                     </div>
                                   </td>
                                   <td class="name">{u.name}</td>
-                                  <td>{u.beds}</td>
-                                  <td>{u.baths}</td>
-                                  <td>{u.carport ?? 1}</td>
-                                  <td>{u.landArea} m²</td>
+                                  <td class="td-spec">{u.beds}</td>
+                                  <td class="td-spec">{u.baths}</td>
+                                  <Show when={hasAnyCarport()}>
+                                    <td class="td-spec">{Number(u.carport) > 0 ? Number(u.carport) : '-'}</td>
+                                  </Show>
+                                  <td class="td-spec units-area-cell">{u.landArea ? `${u.landArea} m²` : '-'}</td>
+                                  <td class="td-spec units-area-cell">{u.buildArea ? `${u.buildArea} m²` : '-'}</td>
                                   <td>
                                     <span class={`badge ${getStatusColor(u.status)}`}>
-                                      {u.status || 'Tersedia'}
+                                      {translateStatus(u.status)}
                                     </span>
                                   </td>
                                   <td class="price">{u.price}</td>
@@ -504,8 +545,11 @@ export default function PropertyDetail(props) {
                                   <div class="unit-card-specs">
                                     <div><Icons.Bed /> {u.beds} {t('bedsLabel')}</div>
                                     <div><Icons.Bath /> {u.baths} {t('bathsLabel')}</div>
-                                    <div><Icons.Car /> {u.carport ?? 1} {t('carportLabel')}</div>
-                                    <div><Icons.Land /> {u.landArea} {t('landAreaLabel')}</div>
+                                    <Show when={Number(u.carport) > 0}>
+                                      <div><Icons.Car /> {Number(u.carport)} {t('carportLabel')}</div>
+                                    </Show>
+                                    <div><Icons.Land /> {u.landArea || '-'} {t('landAreaLabel')}</div>
+                                    <div><Icons.BuildingArea /> {u.buildArea || '-'} {t('buildAreaLabel')}</div>
                                   </div>
                                   <span class="unit-card-cta">{t('viewUnitDetail')}</span>
                                 </div>

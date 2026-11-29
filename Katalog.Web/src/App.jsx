@@ -16,6 +16,7 @@ import TrustHeroSlides from './components/catalog/TrustHeroSlides';
 import ModernShowcaseSection from './components/catalog/ModernShowcaseSection';
 import { captureAgentFromUrl, t } from './utils/i18n';
 import PromoPopup from './components/catalog/PromoPopup';
+import JakMascotTrigger from './components/common/JakMascotTrigger';
 import {
   DEFAULT_HOMEPAGE_CONFIG,
   HOMEPAGE_STORAGE_KEY,
@@ -270,6 +271,58 @@ function App() {
   const [searchQuery, setSearchQuery] = createSignal('');
   const [filters, setFilters] = createSignal({ location: '', priceRange: '', sort: '' });
   const [pendingChatPrompt, setPendingChatPrompt] = createSignal('');
+  const [isChatOpen, setIsChatOpen] = createSignal(false);
+  const [isChatFullscreen, setIsChatFullscreen] = createSignal(false);
+
+  const openChatWidget = ({ fullscreen = false } = {}) => {
+    setIsChatOpen(true);
+    setIsChatFullscreen(fullscreen);
+  };
+
+  const closeChat = () => {
+    setIsChatOpen(false);
+    setIsChatFullscreen(false);
+  };
+
+  let chatWidgetRef;
+
+  // Tutup otomatis saat user klik di mana saja di luar widget (khusus mode widget kecil)
+  createEffect(() => {
+    if (!isChatOpen() || isChatFullscreen()) return;
+
+    const handleOutsideClick = (e) => {
+      const path = e.composedPath ? e.composedPath() : [];
+      const clickedInsideWidget =
+        (chatWidgetRef && path.includes(chatWidgetRef)) ||
+        chatWidgetRef?.contains(e.target);
+
+      // Abaikan jika klik terjadi di dalam widget atau pada tombol pembuka chat AI
+      if (
+        clickedInsideWidget ||
+        e.target?.closest?.('.chatbot-trigger, .contact-ai-btn, .promo-popup-cta')
+      ) {
+        return;
+      }
+
+      closeChat();
+    };
+
+    // Tunda 1 tick agar klik yang baru saja membuka widget tidak langsung menutupnya
+    const attachTimer = setTimeout(() => {
+      document.addEventListener('click', handleOutsideClick);
+    }, 0);
+
+    onCleanup(() => {
+      clearTimeout(attachTimer);
+      document.removeEventListener('click', handleOutsideClick);
+    });
+  });
+
+  // Kunci scroll halaman belakang hanya saat chatbot dalam mode Full Screen
+  createEffect(() => {
+    if (typeof document === 'undefined') return;
+    document.body.style.overflow = isChatOpen() && isChatFullscreen() ? 'hidden' : '';
+  });
 
   /* Memeriksa apakah pengguna aktif memiliki otoritas Admin atau Super Admin. */
   const isAdmin = () =>
@@ -410,11 +463,17 @@ function App() {
     // Prioritaskan deep-link dari URL hash (#detail/..., #unit/.../..., #chatbot, #dashboard) jika ada
     const hashRoute = parseUrlHash();
     if (hashRoute) {
-      if (hashRoute.propertyId) setSelectedPropertyId(hashRoute.propertyId);
-      if (hashRoute.unitId) setSelectedUnitId(hashRoute.unitId);
-      const targetHashView =
-        hashRoute.view === 'dashboard' && !isAdmin() ? 'catalog' : hashRoute.view;
-      setViewStorage(targetHashView);
+      if (hashRoute.view === 'chatbot') {
+        setViewStorage('catalog');
+        setIsChatOpen(true);
+        setIsChatFullscreen(true);
+      } else {
+        if (hashRoute.propertyId) setSelectedPropertyId(hashRoute.propertyId);
+        if (hashRoute.unitId) setSelectedUnitId(hashRoute.unitId);
+        const targetHashView =
+          hashRoute.view === 'dashboard' && !isAdmin() ? 'catalog' : hashRoute.view;
+        setViewStorage(targetHashView);
+      }
     }
 
     const initialView = view();
@@ -531,6 +590,7 @@ function App() {
       window.removeEventListener('popstate', handlePopState);
       window.removeEventListener('storage', handleStorageSync);
       window.removeEventListener('focus', handleVisibilityOrFocus);
+      window.removeEventListener('resize', updateCatalogScrollState);
       document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
       clearInterval(heartbeatTimer);
     });
@@ -563,6 +623,7 @@ function App() {
     } catch {
       // Gunakan konfigurasi lokal jika endpoint site-config belum tersedia
     }
+    window.addEventListener('resize', updateCatalogScrollState);
   });
 
   const addActivityLog = ({ action, category = 'PROJECT', target, details }, actorOverride = null) => {
@@ -621,7 +682,7 @@ function App() {
 
   const handleOpenChatWithPrompt = (promptText) => {
     if (promptText) setPendingChatPrompt(promptText);
-    setView('chatbot');
+    setIsChatOpen(true);
   };
 
   const filteredClusters = createMemo(() => {
@@ -681,6 +742,47 @@ function App() {
     }
 
     return result;
+  });
+
+  let catalogTrackRef;
+  const [canScrollPrev, setCanScrollPrev] = createSignal(false);
+  const [canScrollNext, setCanScrollNext] = createSignal(false);
+
+  const updateCatalogScrollState = () => {
+    const el = catalogTrackRef;
+    if (!el) {
+      setCanScrollPrev(false);
+      setCanScrollNext(false);
+      return;
+    }
+    const maxScroll = Math.max(0, el.scrollWidth - el.clientWidth);
+    setCanScrollPrev(el.scrollLeft > 4);
+    setCanScrollNext(el.scrollLeft < maxScroll - 4);
+  };
+
+  const scrollCatalog = (direction) => {
+    const el = catalogTrackRef;
+    if (!el) return;
+    const style = window.getComputedStyle(el);
+    const gap = parseFloat(style.columnGap || style.gap) || 24;
+    const cardStep = el.firstElementChild
+      ? el.firstElementChild.offsetWidth + gap
+      : 364;
+    el.scrollBy({
+      left: direction * cardStep,
+      behavior: 'smooth'
+    });
+  };
+
+  createEffect(() => {
+    filteredClusters();
+    view();
+    requestAnimationFrame(() => {
+      if (catalogTrackRef) {
+        catalogTrackRef.scrollTo({ left: 0, behavior: 'auto' });
+        updateCatalogScrollState();
+      }
+    });
   });
 
   const uniqueLocations = createMemo(() => [
@@ -826,7 +928,57 @@ function App() {
                 </div>
               </Show>
             </div>
-            <FilterBar onFilter={setFilters} locations={uniqueLocations()} />
+
+            <div class="catalog-toolbar-row">
+              <FilterBar onFilter={setFilters} locations={uniqueLocations()} />
+              <Show when={canScrollPrev() || canScrollNext()}>
+                <div class="catalog-nav-buttons">
+                  <button
+                    type="button"
+                    class="catalog-nav-btn"
+                    onClick={() => scrollCatalog(-1)}
+                    disabled={!canScrollPrev()}
+                    aria-label="Properti Sebelumnya"
+                  >
+                    <svg
+                      width="20"
+                      height="20"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      aria-hidden="true"
+                    >
+                      <polyline points="15 18 9 12 15 6"></polyline>
+                    </svg>
+                  </button>
+                  <button
+                    type="button"
+                    class="catalog-nav-btn"
+                    onClick={() => scrollCatalog(1)}
+                    disabled={!canScrollNext()}
+                    aria-label="Properti Berikutnya"
+                  >
+                    <svg
+                      width="20"
+                      height="20"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      aria-hidden="true"
+                    >
+                      <polyline points="9 18 15 12 9 6"></polyline>
+                    </svg>
+                  </button>
+                </div>
+              </Show>
+            </div>
+
             <Show
               when={filteredClusters().length > 0}
               fallback={
@@ -840,23 +992,30 @@ function App() {
                 </div>
               }
             >
-              <div class="catalog-grid">
-                <For each={filteredClusters()}>
-                  {(c) => (
-                    <PropertyCard
-                      property={c}
-                      onCardClick={() => {
-                        trackProjectClick(c);
-                        setSelectedProperty(c);
-                        setView('detail');
-                        scrollToTop();
-                      }}
-                    />
-                  )}
-                </For>
+              <div class="catalog-carousel-wrap">
+                <div
+                  class="catalog-grid"
+                  ref={catalogTrackRef}
+                  onScroll={updateCatalogScrollState}
+                >
+                  <For each={filteredClusters()}>
+                    {(c) => (
+                      <PropertyCard
+                        property={c}
+                        onCardClick={() => {
+                          trackProjectClick(c);
+                          setSelectedProperty(c);
+                          setView('detail');
+                          scrollToTop();
+                        }}
+                      />
+                    )}
+                  </For>
+                </div>
               </div>
             </Show>
           </div>
+
           <TrustHeroSlides slides={homepageConfig().carouselSlides} />
           <ModernShowcaseSection showcase={homepageConfig().showcase} />
         </Show>
@@ -904,32 +1063,6 @@ function App() {
             onLogout={handleLogout}
           />
         </Show>
-
-        <Show when={view() === 'chatbot'}>
-          <Chatbot
-            setView={setView}
-            initialPrompt={pendingChatPrompt()}
-            onPromptConsumed={() => setPendingChatPrompt('')}
-            onMessageSent={trackChatInteraction}
-            onSelectRecommendedUnit={(rec) => {
-              const foundProject = (clusters() || []).find(
-                (p) => p.id === rec.projectId || p.name === rec.projectName
-              );
-              if (foundProject) {
-                setSelectedProperty(foundProject);
-                const foundUnit = (foundProject.units || []).find(
-                  (u) => u.id === rec.id || u.name === rec.name
-                );
-                if (foundUnit) {
-                  setSelectedUnit(foundUnit);
-                  setView('unit-detail');
-                  return;
-                }
-                setView('detail');
-              }
-            }}
-          />
-        </Show>
       </main>
 
       <Show when={isPublicView()}>
@@ -953,7 +1086,7 @@ function App() {
         config={homepageConfig().popup}
         view={view()}
         isAdmin={isAdmin()}
-        onOpenChat={() => setView('chatbot')}
+        onOpenChat={() => openChatWidget()}
       />
 
       {/* POP-UP MODAL KONFIRMASI LOGOUT */}
@@ -987,10 +1120,10 @@ function App() {
             </div>
 
             <h2 class="modal-title" style={{ 'margin-bottom': '8px' }}>
-              Konfirmasi Keluar Sesi
+              {t('logoutConfirmTitle')}
             </h2>
             <p class="logout-modal-desc">
-              Apakah Anda yakin ingin keluar?
+              {t('logoutConfirmDesc')}
             </p>
 
             <div class="logout-modal-actions">
@@ -999,14 +1132,14 @@ function App() {
                 class="btn-cancel-logout"
                 onClick={() => setShowLogoutModal(false)}
               >
-                Batal
+                {t('cancelBtn')}
               </button>
               <button
                 type="button"
                 class="btn-confirm-logout"
                 onClick={confirmLogout}
               >
-                Ya, Keluar Sesi
+                {t('confirmLogoutBtn')}
               </button>
             </div>
           </div>
@@ -1014,9 +1147,51 @@ function App() {
       </Show>
 
       <Show when={isPublicView() && !isAdmin()}>
-        <div class="chatbot-trigger" onClick={() => setView('chatbot')}>
-          <Icons.Chat />
-        </div>
+        {/* WIDGET CHATBOT (MULAI DARI UKURAN KECIL, BISA DI-FULLSCREEN) */}
+        <Show when={isChatOpen() && !isAdmin() && view() !== 'dashboard'}>
+          <div 
+          ref={chatWidgetRef}
+          class={`chatbot-widget-shell ${isChatFullscreen() ? 'is-fullscreen' : ''}`}>
+            <Chatbot
+              isFullscreen={isChatFullscreen()}
+              onToggleFullscreen={() => setIsChatFullscreen((prev) => !prev)}
+              onClose={closeChat}
+              setView={setView}
+              initialPrompt={pendingChatPrompt()}
+              onPromptConsumed={() => setPendingChatPrompt('')}
+              onMessageSent={trackChatInteraction}
+              onSelectRecommendedUnit={(rec) => {
+                const foundProject = (clusters() || []).find(
+                  (p) => p.id === rec.projectId || p.name === rec.projectName
+                );
+                if (foundProject) {
+                  closeChat();
+                  setSelectedProperty(foundProject);
+                  const foundUnit = (foundProject.units || []).find(
+                    (u) => u.id === rec.id || u.name === rec.name
+                  );
+                  if (foundUnit) {
+                    setSelectedUnit(foundUnit);
+                    setView('unit-detail');
+                    scrollToTop();
+                    return;
+                  }
+                  setView('detail');
+                  scrollToTop();
+                }
+              }}
+            />
+          </div>
+        </Show>
+
+        {/* FLOATING TRIGGER BUTTON DENGAN MASKOT BARU */}
+        <Show when={isPublicView() && !isAdmin() && !isChatOpen()}>
+          <JakMascotTrigger
+          view={view()}
+          propertyName={selectedProperty()?.name}
+          onOpen={() => openChatWidget()}
+          />
+        </Show>
       </Show>
     </div>
   );

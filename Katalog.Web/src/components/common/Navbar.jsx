@@ -1,14 +1,39 @@
-import { createSignal, Show, For } from 'solid-js';
+import { createSignal, createEffect, onCleanup, Show, For } from 'solid-js';
 import logoImg from '../../assets/img/jakhome.png';
 import { getLang, setLangAndRefresh, t } from '../../utils/i18n';
 
 const LANGUAGES = [
   { code: 'id', label: 'Bahasa Indonesia' },
-  { code: 'en', label: 'English' }
+  { code: 'en', label: 'English (US)' }
 ];
 
 export default function Navbar(props) {
   const [isLangOpen, setIsLangOpen] = createSignal(false);
+  let langSelectorRef;
+
+  createEffect(() => {
+    if (!isLangOpen()) return;
+
+    const handleOutsidePress = (e) => {
+      if (langSelectorRef && !langSelectorRef.contains(e.target)) {
+        setIsLangOpen(false);
+      }
+    };
+
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        setIsLangOpen(false);
+      }
+    };
+
+    document.addEventListener('pointerdown', handleOutsidePress);
+    document.addEventListener('keydown', handleKeyDown);
+
+    onCleanup(() => {
+      document.removeEventListener('pointerdown', handleOutsidePress);
+      document.removeEventListener('keydown', handleKeyDown);
+    });
+  });
 
   return (
     <nav class="navbar">
@@ -23,11 +48,15 @@ export default function Navbar(props) {
               class={`nav-link ${props.view === 'dashboard' ? 'active' : ''}`}
               onClick={() => props.setView('dashboard')}
             >
-                {t('navDashboard')}
+              {t('navDashboard')}
             </span>
           </Show>
 
-          <div class="lang-selector" onClick={() => setIsLangOpen((prev) => !prev)}>
+          <div
+            ref={langSelectorRef}
+            class="lang-selector"
+            onClick={() => setIsLangOpen((prev) => !prev)}
+          >
             <svg class="lang-icon" viewBox="0 0 24 24">
               <circle cx="12" cy="12" r="10"></circle>
               <line x1="2" y1="12" x2="22" y2="12"></line>

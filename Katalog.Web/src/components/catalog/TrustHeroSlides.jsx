@@ -3,6 +3,8 @@ import {
   DEFAULT_HOMEPAGE_CONFIG,
   normalizeDriveImageUrl
 } from '../../constants/homepageDefault';
+import { tr } from '../../utils/autoTranslate';
+import { t } from '../../utils/i18n';
 
 export default function TrustHeroSlides(props) {
   const [activeIndex, setActiveIndex] = createSignal(0);
@@ -35,7 +37,7 @@ export default function TrustHeroSlides(props) {
         <div class="trust-glass-shell">
           <div class="trust-modern-left">
             <div class="trust-top-meta">
-              <span class="trust-modern-tag">{current().tag}</span>
+              <span class="trust-modern-tag">{tr(current().tag)}</span>
               <div class="trust-slide-dots">
                 <For each={slides()}>
                   {(_, idx) => (
@@ -50,15 +52,15 @@ export default function TrustHeroSlides(props) {
               </div>
             </div>
 
-            <h2>{current().title}</h2>
-            <p>{current().desc}</p>
+            <h2>{tr(current().title)}</h2>
+            <p>{tr(current().desc)}</p>
 
             <div class="trust-modern-stats">
               <For each={current().stats || []}>
                 {(st) => (
                   <div class="trust-glass-stat">
                     <strong>{st.value}</strong>
-                    <span>{st.label}</span>
+                    <span>{tr(st.label)}</span>
                   </div>
                 )}
               </For>
@@ -66,10 +68,10 @@ export default function TrustHeroSlides(props) {
 
             <div class="trust-modern-nav">
               <button type="button" class="trust-glass-btn" onClick={prevSlide}>
-                ← Sebelumnya
+                ← {t('prevBtn')}
               </button>
               <button type="button" class="trust-glass-btn" onClick={nextSlide}>
-                Berikutnya →
+                {t('nextBtn')} →
               </button>
             </div>
           </div>
@@ -84,8 +86,8 @@ export default function TrustHeroSlides(props) {
                     loading="lazy"
                   />
                   <div class="trust-photo-overlay">
-                    <span class="trust-photo-tag">{photo.label}</span>
-                    <strong>{photo.caption}</strong>
+                    <span class="trust-photo-tag">{tr(photo.label)}</span>
+                    <strong>{tr(photo.caption)}</strong>
                   </div>
                 </div>
               )}

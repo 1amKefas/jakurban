@@ -2,22 +2,20 @@ import { createMemo, Show } from 'solid-js';
 import { Icons } from '../components/common/Icons';
 import { getStatusColor } from '../utils/formatters';
 import { DEFAULT_COVER_IMG } from '../constants/defaultData';
-import { formatCompactRupiah, formatPublicLocation, parseSmartRupiahNumber } from '../services/api';
-import { t, isEn } from '../utils/i18n';
+import { formatFullRupiah, formatPublicLocation, parseSmartRupiahNumber } from '../services/api';
+import { t, isEn, translateStatus } from '../utils/i18n';
 import {
   DetailHeroCarousel,
   DetailMapSection,
   DetailContactCard,
   RichTextContent
 } from './PropertyDetail';
+import { tr } from '../utils/autoTranslate';
 
 export default function UnitDetail(props) {
   const unit = () => props.unit || {};
   const project = () => props.project || {};
 
-  /**
- * Mengambil daftar media (foto) milik unit; jika kosong, otomatis memakai media milik project.
- */
   const pickUnitOrProjectPhotos = (unitList, projectList, fallback = []) => {
     if (Array.isArray(unitList) && unitList.length > 0) return unitList;
     if (Array.isArray(projectList) && projectList.length > 0) return projectList;
@@ -29,8 +27,9 @@ export default function UnitDetail(props) {
   );
 
   const publicLocation = () => formatPublicLocation(project().location);
-  const displayPrice = () => formatCompactRupiah(unit().rawPrice || unit().price);
+  const displayPrice = () => formatFullRupiah(unit().rawPrice || unit().price);
   const numericUnitPrice = () => parseSmartRupiahNumber(unit().rawPrice || unit().price);
+  const carportCount = () => Number(unit().carport ?? 0);
 
   const handleAskUnitKpr = () => {
     const prompt = isEn()
@@ -71,7 +70,7 @@ export default function UnitDetail(props) {
               <div class="detail-info">
                 <div class="unit-status-meta-row">
                   <span class={`badge ${getStatusColor(unit().status)}`}>
-                    {unit().status || 'Tersedia'}
+                    {translateStatus(unit().status)}
                   </span>
                   <Show when={project().name}>
                     <span class="unit-project-label">{project().name}</span>
@@ -94,9 +93,11 @@ export default function UnitDetail(props) {
                   <div class="spec-item">
                     <Icons.Bath /> {unit().baths || 0} {t('bathsLabel')}
                   </div>
-                  <div class="spec-item">
-                    <Icons.Car /> {unit().carport ?? 1} {t('carportLabel')}
-                  </div>
+                  <Show when={carportCount() > 0}>
+                    <div class="spec-item">
+                      <Icons.Car /> {carportCount()} {t('carportLabel')}
+                    </div>
+                  </Show>
                   <div class="spec-item">
                     <Icons.Land /> {unit().landArea || '-'} {t('landAreaLabel')}
                   </div>
@@ -112,7 +113,7 @@ export default function UnitDetail(props) {
                   {t('unitDescHeading')}
                 </h3>
                 <RichTextContent
-                  text={unit().description || project().description}
+                  text={tr(unit().description || project().description)}
                   fallback={
                     isEn()
                       ? 'Modern residential unit with optimal layout and natural lighting in a strategic location.'

@@ -1,5 +1,6 @@
 import { DEFAULT_COVER_IMG } from '../constants/defaultData';
 import { isValidGuid } from '../utils/formatters';
+import { isEn, translateJakartaRegion } from '../utils/i18n';
 
 const isLocalhost =
   typeof window !== 'undefined' &&
@@ -155,8 +156,8 @@ export const parseSmartRupiahNumber = (rawValue) => {
   if (!str) return 0;
 
   const lower = str.toLowerCase();
-  const hasBillion = /\b(miliar|milyar|m)\b/i.test(lower);
-  const hasMillion = /\b(juta|jt)\b/i.test(lower);
+  const hasBillion = /\b(miliar|milyar|billion|m)\b/i.test(lower);
+  const hasMillion = /\b(juta|million|jt)\b/i.test(lower);
 
   if (hasBillion || hasMillion) {
     const numMatch = lower.match(/(\d+(?:[.,]\d+)?)/);
@@ -173,8 +174,8 @@ export const parseSmartRupiahNumber = (rawValue) => {
 };
 
 const formatThreeMainDigits = (val) => {
-  // Membatasi tampilan maksimal 3 digit utama (3 angka penting)
-  return Number(val.toPrecision(3)).toString().replace('.', ',');
+  const formatted = Number(val.toPrecision(3)).toString();
+  return isEn() ? formatted : formatted.replace('.', ',');
 };
 
 export const formatCompactRupiah = (rawValue) => {
@@ -183,18 +184,37 @@ export const formatCompactRupiah = (rawValue) => {
     if (typeof rawValue === 'string' && rawValue.trim() && rawValue !== '0') {
       return rawValue;
     }
-    return 'Hubungi Marketing';
+    return isEn() ? 'Contact Marketing' : 'Hubungi Marketing';
   }
 
   if (num >= 1000000000) {
-    return `Rp ${formatThreeMainDigits(num / 1000000000)} Miliar`;
+    return isEn()
+      ? `IDR ${formatThreeMainDigits(num / 1000000000)} Billion`
+      : `Rp ${formatThreeMainDigits(num / 1000000000)} Miliar`;
   }
 
   if (num >= 1000000) {
-    return `Rp ${formatThreeMainDigits(num / 1000000)} Juta`;
+    return isEn()
+      ? `IDR ${formatThreeMainDigits(num / 1000000)} Million`
+      : `Rp ${formatThreeMainDigits(num / 1000000)} Juta`;
   }
 
-  return `Rp ${num.toLocaleString('id-ID')}`;
+  return isEn()
+    ? `IDR ${num.toLocaleString('en-US')}`
+    : `Rp ${num.toLocaleString('id-ID')}`;
+};
+
+export const formatFullRupiah = (rawValue) => {
+  const num = parseSmartRupiahNumber(rawValue);
+  if (!num || num <= 0) {
+    if (typeof rawValue === 'string' && rawValue.trim() && rawValue !== '0') {
+      return rawValue;
+    }
+    return isEn() ? 'Contact Marketing' : 'Hubungi Marketing';
+  }
+  return isEn()
+    ? `IDR ${num.toLocaleString('en-US')}`
+    : `Rp ${num.toLocaleString('id-ID')}`;
 };
 
 export const formatPublicLocation = (rawLocation = '') => {
@@ -204,7 +224,7 @@ export const formatPublicLocation = (rawLocation = '') => {
     .map((part) => part.trim().replace(/^kec(\.|amatan)?\s+/i, ''))
     .filter((part) => part && !/^kel(\.|urahan)?\s+/i.test(part))
     .join(', ');
-  return cleaned || rawLocation;
+  return translateJakartaRegion(cleaned || rawLocation);
 };
 
 const calcMinMaxText = (values, fallbackVal = '-') => {
@@ -213,6 +233,20 @@ const calcMinMaxText = (values, fallbackVal = '-') => {
   const min = Math.min(...nums);
   const max = Math.max(...nums);
   return min === max ? `${min}` : `${min} - ${max}`;
+};
+
+const calcCarportRange = (unitsList = [], fallbackVal = 0) => {
+  if (unitsList.length > 0) {
+    const nums = unitsList
+      .map((u) => Number(u.carport ?? 0))
+      .filter((v) => !Number.isNaN(v) && v >= 0);
+    if (!nums.length || Math.max(...nums) <= 0) return '';
+    const min = Math.min(...nums);
+    const max = Math.max(...nums);
+    return min === max ? `${min}` : `${min} - ${max}`;
+  }
+  const fb = Number(fallbackVal ?? 0);
+  return fb > 0 ? `${fb}` : '';
 };
 
 const extractPhotos = (p, fallback = []) => {
@@ -246,7 +280,7 @@ export const computeProjectSummary = (p) => {
       price: numPrice > 0 ? formatCompactRupiah(numPrice) : u.price || 'Hubungi Marketing',
       beds: Number(u.beds ?? 0),
       baths: Number(u.baths ?? 0),
-      carport: Number(u.carport ?? 1),
+      carport: Number(u.carport ?? 0),
       landArea: u.landArea ?? '',
       buildArea: u.buildArea ?? '',
       photos: Array.isArray(u.photos) ? u.photos : []
@@ -298,7 +332,7 @@ export const computeProjectSummary = (p) => {
     maxPriceNum: maxPrice,
     bedsRange: calcMinMaxText(units.map((u) => u.beds), p.beds || 0),
     bathsRange: calcMinMaxText(units.map((u) => u.baths), p.baths || 0),
-    carportRange: calcMinMaxText(units.map((u) => u.carport ?? 1), p.carport || 1),
+    carportRange: calcCarportRange(units, p.carport),
     landAreaRange: calcMinMaxText(units.map((u) => u.landArea), p.landArea || '-'),
     buildAreaRange: calcMinMaxText(units.map((u) => u.buildArea), p.buildArea || '-')
   };
@@ -315,7 +349,7 @@ export const formatProjectForApi = (p) => {
     videos: Array.isArray(p.videos) ? p.videos : [],
     properties: unitsSource.map((u) => ({
       id: isValidGuid(u.id) ? u.id : undefined,
-      unitCode: u.unitCode || `${u.name || 'Unit'}|CP:${Number(u.carport ?? 1)}`,
+      unitCode: `${String(u.unitCode || u.name || 'Unit').replace(/\|CP:\d+/, '')}|CP:${Number(u.carport ?? 0)}`,
       title: u.name || u.title || 'Unit Rumah',
       price: resolveUnitNumericPrice(u),
       status: u.status || 'Tersedia',
@@ -350,7 +384,7 @@ export const normalizeProjectFromApi = (p) => {
       buildArea: u.buildArea ?? u.BuildArea ?? '',
       beds: Number(u.beds ?? u.Beds ?? 0),
       baths: Number(u.baths ?? u.Baths ?? 0),
-      carport: carportMatch ? Number(carportMatch[1]) : Number(u.carport ?? 1),
+      carport: carportMatch ? Number(carportMatch[1]) : Number(u.carport ?? 0),
       status: u.status ?? u.Status ?? 'Tersedia',
       description: u.description ?? u.Description ?? '',
       photos: u.photos ?? u.Photos ?? [],
@@ -373,7 +407,7 @@ export const normalizeProjectFromApi = (p) => {
     units,
     beds: firstUnit ? firstUnit.beds : Number(p.beds ?? 0),
     baths: firstUnit ? firstUnit.baths : Number(p.baths ?? 0),
-    carport: firstUnit ? firstUnit.carport : Number(p.carport ?? 1),
+    carport: firstUnit ? firstUnit.carport : Number(p.carport ?? 0),
     landArea: firstUnit ? firstUnit.landArea : p.landArea ?? '',
     status: firstUnit ? firstUnit.status : p.status ?? p.Status ?? 'Tersedia'
   });
@@ -707,4 +741,15 @@ export const apiService = {
       detailedError: true
     });
     return await res.json();
+  },
+
+  /** Menerjemahkan kumpulan teks dinamis via backend + cache PostgreSQL. */
+  async translateTexts(texts, targetLang = 'en-US') {
+    const res = await requestApi('/translate', {
+      method: 'POST',
+      body: { texts, targetLang },
+      errorPrefix: 'Gagal menerjemahkan konten'
+    });
+    return await res.json();
   }
+};

@@ -128,8 +128,71 @@ export const buildAgentReferralUrl = (acc) => {
   return `${baseUrl}?agent=${encodeURIComponent(slug)}`;
 };
 
+export const translateStatus = (rawStatus = '') => {
+  const s = String(rawStatus || '').trim();
+  if (!isEn()) return s || 'Tersedia';
+  const map = {
+    tersedia: 'Available',
+    booking: 'Reserved',
+    terjual: 'Sold Out',
+    'sold out': 'Sold Out',
+    indent: 'Pre-Order'
+  };
+  return map[s.toLowerCase()] || s || 'Available';
+};
+
+export const translateJakartaRegion = (rawLocation = '') => {
+  const loc = String(rawLocation || '');
+  if (!isEn()) return loc;
+  return loc
+    .replace(/Jakarta Selatan/gi, 'South Jakarta')
+    .replace(/Jakarta Pusat/gi, 'Central Jakarta')
+    .replace(/Jakarta Barat/gi, 'West Jakarta')
+    .replace(/Jakarta Timur/gi, 'East Jakarta')
+    .replace(/Jakarta Utara/gi, 'North Jakarta');
+};
+
 const DICT = {
   id: {
+    activeAgentLabel: 'Agen Pemasaran Resmi:',
+    filterSortNewest: 'Terbaru',
+    priceUnder500: '< Rp 500jt',
+    price500To1B: 'Rp 500jt - 1M',
+    price1BTo2B: 'Rp 1M - 2M',
+    priceOver2B: '> Rp 2M',
+    unitTypeSingle: 'Tipe Unit',
+    unitTypePlural: 'Tipe Unit',
+    chatNewConv: 'Percakapan Baru',
+    chatCheckUnits: 'Cek Unit Tersedia',
+    chatCheckUnitsPrompt: 'Tampilkan daftar project dan unit yang tersedia saat ini',
+    chatKprSim: 'Simulasi KPR',
+    chatKprPrompt: 'Bagaimana simulasi perhitungan cicilan KPR?',
+    chatBackCatalog: 'Kembali ke Katalog',
+    chatQuickTitle: 'Pertanyaan Cepat',
+    chatQuick1Label: 'Rumah 3 Kamar Tidur',
+    chatQuick1Prompt: 'Rekomendasi rumah 3 kamar tidur yang masih tersedia',
+    chatQuick2Label: 'Area Jakarta Selatan',
+    chatQuick2Prompt: 'Project properti di area Jakarta Selatan',
+    chatQuick3Label: 'Hunian Keluarga Muda',
+    chatQuick3Prompt: 'Ada hunian ramah kantong untuk keluarga muda?',
+    chatPrivateSession: 'Sesi Privat',
+    chatExit: 'Keluar',
+    chatCalcKpr: 'Hitung KPR',
+    chatViewUnit: 'Lihat Unit',
+    chatThinking: 'Berpikir...',
+    chatPlaceholder: 'Tanyakan lokasi, tipe unit, luas tanah, atau simulasi KPR...',
+    chatDisclaimer: 'Setiap sesi menggunakan UUID unik agar percakapan anda tetap privat dan faktual.',
+    chatGreeting: 'Selamat datang di JakHome! Saya dapat membantu Anda menemukan hunian impian di Jakarta beserta simulasi KPR dan ketersediaan unit terbaru.',
+    footerTagline: 'Partner terpercaya dalam menemukan hunian impian Anda di Jakarta. Menghadirkan properti eksklusif dengan transparansi dan kualitas terbaik.',
+    footerCompany: 'Perusahaan',
+    footerAbout: 'Tentang Kami',
+    footerContact: 'Hubungi Kami',
+    footerServices: 'Layanan',
+    footerKprCalc: 'Kalkulator KPR',
+    footerGuide: 'Panduan Beli Rumah',
+    footerTerms: 'Syarat & Ketentuan',
+    footerPrivacy: 'Kebijakan Privasi',
+    footerContactHeading: 'Kontak Kami',
     navCatalog: 'Katalog',
     navDashboard: 'Dashboard',
     navSignIn: 'Portal Agen',
@@ -218,6 +281,44 @@ const DICT = {
     loginPublicNote: 'Pengunjung umum tidak perlu masuk untuk melihat katalog atau berkonsultasi.'
   },
   en: {
+    filterSortNewest: 'Newest',
+    priceUnder500: '< IDR 500M',
+    price500To1B: 'IDR 500M - 1B',
+    price1BTo2B: 'IDR 1B - 2B',
+    priceOver2B: '> IDR 2B',
+    unitTypeSingle: 'Unit Type',
+    unitTypePlural: 'Unit Types',
+    chatNewConv: 'New Conversation',
+    chatCheckUnits: 'Available Units',
+    chatCheckUnitsPrompt: 'Show me all currently available projects and units in English',
+    chatKprSim: 'Mortgage Simulation',
+    chatKprPrompt: 'How does the mortgage (KPR) installment simulation work?',
+    chatBackCatalog: 'Back to Catalog',
+    chatQuickTitle: 'Quick Questions',
+    chatQuick1Label: '3-Bedroom Homes',
+    chatQuick1Prompt: 'Recommend available 3-bedroom homes in Jakarta',
+    chatQuick2Label: 'South Jakarta Area',
+    chatQuick2Prompt: 'Show property projects in South Jakarta',
+    chatQuick3Label: 'Starter Family Homes',
+    chatQuick3Prompt: 'Are there budget-friendly homes for young families?',
+    chatPrivateSession: 'Private Session',
+    chatExit: 'Close',
+    chatCalcKpr: 'Estimate KPR',
+    chatViewUnit: 'View Unit',
+    chatThinking: 'Thinking...',
+    chatPlaceholder: 'Ask about locations, unit types, land area, or mortgage estimates...',
+    chatDisclaimer: 'Each session uses a unique UUID to keep your conversation private and factual.',
+    chatGreeting: 'Welcome to JakHome! I can help you find your ideal home in Jakarta along with mortgage (KPR) estimates and real-time unit availability.',
+    footerTagline: 'Your trusted partner in finding modern homes across Jakarta. Curated properties with full transparency and verified legal titles.',
+    footerCompany: 'Company',
+    footerAbout: 'About Us',
+    footerContact: 'Contact Us',
+    footerServices: 'Services',
+    footerKprCalc: 'Mortgage Calculator',
+    footerGuide: 'Home Buying Guide',
+    footerTerms: 'Terms & Conditions',
+    footerPrivacy: 'Privacy Policy',
+    footerContactHeading: 'Contact Us',
     navCatalog: 'Catalog',
     navDashboard: 'Dashboard',
     navSignIn: 'Agent Portal',

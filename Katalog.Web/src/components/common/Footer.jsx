@@ -1,15 +1,16 @@
 import { For } from 'solid-js';
 import { Icons } from './Icons';
 import logoImg from '../../assets/img/jakhome.png';
+import { t } from '../../utils/i18n';
 
 const LINK_SECTIONS = [
   {
-    heading: 'Perusahaan',
-    links: ['Tentang Kami', 'Hubungi Kami']
+    headingKey: 'footerCompany',
+    linkKeys: ['footerAbout', 'footerContact']
   },
   {
-    heading: 'Layanan',
-    links: ['Kalkulator KPR', 'Panduan Beli Rumah', 'Syarat & Ketentuan', 'Kebijakan Privasi']
+    headingKey: 'footerServices',
+    linkKeys: ['footerKprCalc', 'footerGuide', 'footerTerms', 'footerPrivacy']
   }
 ];
 
@@ -28,8 +29,7 @@ export default function Footer() {
           <div class="footer-column">
             <img src={logoImg} alt="JakHome Logo" class="footer-logo" />
             <p class="footer-tagline">
-              Partner terpercaya dalam menemukan hunian impian Anda di Jakarta.
-              Menghadirkan properti eksklusif dengan transparansi dan kualitas terbaik.
+              {t('footerTagline')}
             </p>
             <div class="social-icons">
               <For each={SOCIALS}>
@@ -52,10 +52,10 @@ export default function Footer() {
           <For each={LINK_SECTIONS}>
             {(section) => (
               <div class="footer-column">
-                <h4 class="footer-heading">{section.heading}</h4>
+                <h4 class="footer-heading">{t(section.headingKey)}</h4>
                 <ul class="footer-links">
-                  <For each={section.links}>
-                    {(link) => <li class="footer-link">{link}</li>}
+                  <For each={section.linkKeys}>
+                    {(linkKey) => <li class="footer-link">{t(linkKey)}</li>}
                   </For>
                 </ul>
               </div>
@@ -63,7 +63,7 @@ export default function Footer() {
           </For>
 
           <div class="footer-column">
-            <h4 class="footer-heading">Kontak Kami</h4>
+            <h4 class="footer-heading">{t('footerContactHeading')}</h4>
             <div class="contact-info">
               <div class="contact-item">
                 <Icons.Phone />

@@ -10,6 +10,8 @@ using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.RateLimiting;
 using System.Text.Json;
 using Microsoft.Extensions.Caching.Memory;
+using System.Security.Cryptography;
+using System.Text;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -179,8 +181,16 @@ using (var scope = app.Services.CreateScope())
             
             CREATE TABLE IF NOT EXISTS ""SiteConfigs"" (
                 ""Key"" text PRIMARY KEY,
-                ""ConfigJson"" text NOT NULL DEFAULT '{}',
+                ""ConfigJson"" text NOT NULL DEFAULT '',
                 ""UpdatedAt"" timestamp with time zone NOT NULL DEFAULT NOW()
+            );
+
+            CREATE TABLE IF NOT EXISTS ""TranslationCache"" (
+                ""Hash"" text PRIMARY KEY,
+                ""TargetLang"" text NOT NULL DEFAULT 'en-US',
+                ""SourceText"" text NOT NULL DEFAULT '',
+                ""TranslatedText"" text NOT NULL DEFAULT '',
+                ""CreatedAt"" timestamp with time zone NOT NULL DEFAULT NOW()
             );
 
             INSERT INTO ""UserAccounts"" (""Id"", ""Name"", ""Email"", ""Password"", ""Phone"", ""Slug"", ""Role"", ""Title"", ""CreatedAt"")
@@ -491,7 +501,7 @@ app.MapGet("/api/site-config", async (ApplicationDbContext db, IMemoryCache cach
         ensureCmd.CommandText = @"
             CREATE TABLE IF NOT EXISTS ""SiteConfigs"" (
                 ""Key"" text PRIMARY KEY,
-                ""ConfigJson"" text NOT NULL DEFAULT '{}',
+                ""ConfigJson"" text NOT NULL DEFAULT '',
                 ""UpdatedAt"" timestamp with time zone NOT NULL DEFAULT NOW()
             );";
         await ensureCmd.ExecuteNonQueryAsync();
@@ -568,6 +578,189 @@ app.MapPut("/api/site-config", async (ApplicationDbContext db, IMemoryCache cach
     }
 });
 
+static string ComputeTranslationHash(string targetLang, string text)
+{
+    var bytes = SHA256.HashData(Encoding.UTF8.GetBytes($"{targetLang}::{text}"));
+    return Convert.ToHexString(bytes);
+}
+
+// POST: /api/translate (Auto-Translate konten dinamis ID -> EN-US dengan cache RAM + PostgreSQL)
+app.MapPost("/api/translate", async (
+    ApplicationDbContext db,
+    IMemoryCache cache,
+    IEmbeddingService llmService,
+    TranslateBatchDto req) =>
+{
+    var targetLang = string.IsNullOrWhiteSpace(req.TargetLang) ? "en-US" : req.TargetLang.Trim();
+    var uniqueTexts = (req.Texts ?? Array.Empty<string>())
+        .Select(t => (t ?? "").Trim())
+        .Where(t => !string.IsNullOrWhiteSpace(t))
+        .Distinct(StringComparer.Ordinal)
+        .Take(40)
+        .ToList();
+
+    var result = new Dictionary<string, string>(StringComparer.Ordinal);
+    if (uniqueTexts.Count == 0)
+        return Results.Ok(new { translations = result });
+
+    var missingAfterRam = new List<(string Text, string Hash)>();
+
+    // 1. Cek RAM cache terlebih dahulu (0ms)
+    foreach (var txt in uniqueTexts)
+    {
+        var hash = ComputeTranslationHash(targetLang, txt);
+        if (cache.TryGetValue($"tr::{hash}", out string? cachedVal) && !string.IsNullOrWhiteSpace(cachedVal))
+        {
+            result[txt] = cachedVal!;
+        }
+        else
+        {
+            missingAfterRam.Add((txt, hash));
+        }
+    }
+
+    if (missingAfterRam.Count == 0)
+        return Results.Ok(new { translations = result });
+
+    // 2. Cek tabel TranslationCache di PostgreSQL
+    var missingAfterDb = new List<(string Text, string Hash)>();
+    try
+    {
+        var conn = db.Database.GetDbConnection();
+        if (conn.State != ConnectionState.Open) await conn.OpenAsync();
+
+        using var ensureCmd = conn.CreateCommand();
+        ensureCmd.CommandText = @"
+            CREATE TABLE IF NOT EXISTS ""TranslationCache"" (
+                ""Hash"" text PRIMARY KEY,
+                ""TargetLang"" text NOT NULL DEFAULT 'en-US',
+                ""SourceText"" text NOT NULL DEFAULT '',
+                ""TranslatedText"" text NOT NULL DEFAULT '',
+                ""CreatedAt"" timestamp with time zone NOT NULL DEFAULT NOW()
+            );";
+        await ensureCmd.ExecuteNonQueryAsync();
+
+        foreach (var item in missingAfterRam)
+        {
+            using var selCmd = conn.CreateCommand();
+            selCmd.CommandText = @"SELECT ""TranslatedText"" FROM ""TranslationCache"" WHERE ""Hash"" = @hash LIMIT 1;";
+            AddParam(selCmd, "@hash", item.Hash);
+            var dbVal = (await selCmd.ExecuteScalarAsync())?.ToString();
+
+            if (!string.IsNullOrWhiteSpace(dbVal))
+            {
+                result[item.Text] = dbVal!;
+                cache.Set($"tr::{item.Hash}", dbVal!, TimeSpan.FromHours(12));
+            }
+            else
+            {
+                missingAfterDb.Add(item);
+            }
+        }
+    }
+    catch (Exception ex)
+    {
+        Console.WriteLine($"[POST /api/translate DB Read Warning]: {ex.Message}");
+        missingAfterDb.AddRange(missingAfterRam.Where(x => !result.ContainsKey(x.Text)));
+    }
+
+    if (missingAfterDb.Count == 0)
+        return Results.Ok(new { translations = result });
+
+    // 3. Kelompokkan sisa teks yang belum ada di cache menjadi batch kecil (aman di bawah limit 1024 token)
+    var batches = new List<List<(string Text, string Hash)>>();
+    var currentBatch = new List<(string Text, string Hash)>();
+    int currentChars = 0;
+
+    foreach (var item in missingAfterDb)
+    {
+        if (currentBatch.Count >= 6 || (currentBatch.Count > 0 && currentChars + item.Text.Length > 1400))
+        {
+            batches.Add(currentBatch);
+            currentBatch = new List<(string Text, string Hash)>();
+            currentChars = 0;
+        }
+        currentBatch.Add(item);
+        currentChars += item.Text.Length;
+    }
+    if (currentBatch.Count > 0) batches.Add(currentBatch);
+
+    const string translateSystemPrompt =
+        "You are a professional real estate copywriter translating Indonesian website content into natural American English (en-US). " +
+        "RULES: " +
+        "1. Preserve ALL Markdown syntax (**bold**, *italic*, # headings, bullet lists, [label](url)), emojis, numbers, units (m², VA), and \\n line breaks. " +
+        "2. NEVER translate brand names (JakHome, JakUrban), cluster/project names, unit type names, or local street/subdistrict names. Translate only Jakarta regions: Jakarta Selatan -> South Jakarta, Jakarta Pusat -> Central Jakarta, Jakarta Barat -> West Jakarta, Jakarta Timur -> East Jakarta, Jakarta Utara -> North Jakarta. " +
+        "3. Translate Indonesian property terms naturally for US readers: SHM -> SHM (Freehold Title), PBG -> PBG (Building Permit), KPR -> Mortgage (KPR), Bebas Banjir -> Flood-Free, Serah Terima Kunci -> Key Handover, Luas Tanah -> Land Area, Luas Bangunan -> Building Area. " +
+        "4. If an input is already in natural English, keep it as-is. " +
+        "5. Output ONLY a valid JSON object mapping each string index (\"0\", \"1\", ...) to its translated string. No markdown code fences, no explanations.";
+
+    foreach (var batch in batches)
+    {
+        var inputMap = new Dictionary<string, string>();
+        for (int i = 0; i < batch.Count; i++)
+            inputMap[i.ToString()] = batch[i].Text;
+
+        var rawReply = await llmService.GenerateChatCompletionAsync(
+            translateSystemPrompt,
+            JsonSerializer.Serialize(inputMap));
+
+        if (string.IsNullOrWhiteSpace(rawReply)) continue;
+
+        try
+        {
+            var cleaned = rawReply.Trim();
+            var startIdx = cleaned.IndexOf('{');
+            var endIdx = cleaned.LastIndexOf('}');
+            if (startIdx >= 0 && endIdx > startIdx)
+                cleaned = cleaned.Substring(startIdx, endIdx - startIdx + 1);
+
+            using var parsedDoc = JsonDocument.Parse(cleaned);
+            if (parsedDoc.RootElement.ValueKind != JsonValueKind.Object) continue;
+
+            var conn = db.Database.GetDbConnection();
+            if (conn.State != ConnectionState.Open) await conn.OpenAsync();
+
+            for (int i = 0; i < batch.Count; i++)
+            {
+                if (!parsedDoc.RootElement.TryGetProperty(i.ToString(), out var valElem)) continue;
+                var translated = valElem.GetString()?.Trim();
+                if (string.IsNullOrWhiteSpace(translated)) continue;
+
+                var item = batch[i];
+                result[item.Text] = translated;
+                cache.Set($"tr::{item.Hash}", translated, TimeSpan.FromHours(12));
+
+                try
+                {
+                    using var insCmd = conn.CreateCommand();
+                    insCmd.CommandText = @"
+                        INSERT INTO ""TranslationCache"" (""Hash"", ""TargetLang"", ""SourceText"", ""TranslatedText"", ""CreatedAt"")
+                        VALUES (@hash, @lang, @src, @tr, @now)
+                        ON CONFLICT (""Hash"") DO UPDATE SET
+                            ""TranslatedText"" = EXCLUDED.""TranslatedText"",
+                            ""CreatedAt"" = EXCLUDED.""CreatedAt"";";
+                    AddParam(insCmd, "@hash", item.Hash);
+                    AddParam(insCmd, "@lang", targetLang);
+                    AddParam(insCmd, "@src", item.Text);
+                    AddParam(insCmd, "@tr", translated);
+                    AddParam(insCmd, "@now", DateTime.UtcNow);
+                    await insCmd.ExecuteNonQueryAsync();
+                }
+                catch (Exception dbEx)
+                {
+                    Console.WriteLine($"[POST /api/translate DB Write Warning]: {dbEx.Message}");
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"[POST /api/translate Parse Warning]: {ex.Message}");
+        }
+    }
+
+    return Results.Ok(new { translations = result });
+});
+
 app.MapControllers();
 
 app.Run();
@@ -585,3 +778,5 @@ public record UserAccountDto(
     string? Title = "Property Agent",
     string? CreatedAt = ""
 );
+
+public record TranslateBatchDto(string[] Texts, string? TargetLang = "en-US");

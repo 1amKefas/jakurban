@@ -1,5 +1,6 @@
 import { createMemo, For } from 'solid-js';
 import { DEFAULT_HOMEPAGE_CONFIG } from '../../constants/homepageDefault';
+import { tr } from '../../utils/autoTranslate';
 
 export default function ModernShowcaseSection(props) {
   const showcase = createMemo(() => ({
@@ -15,9 +16,9 @@ export default function ModernShowcaseSection(props) {
     <section class="modern-showcase-section">
       <div class="container">
         <div class="modern-showcase-header">
-          <span class="showcase-eyebrow">{showcase().eyebrow}</span>
-          <h2>{showcase().title}</h2>
-          <p>{showcase().subtitle}</p>
+          <span class="showcase-eyebrow">{tr(showcase().eyebrow)}</span>
+          <h2>{tr(showcase().title)}</h2>
+          <p>{tr(showcase().subtitle)}</p>
         </div>
 
         <div class="modern-bento-grid">
@@ -25,11 +26,11 @@ export default function ModernShowcaseSection(props) {
             {(item) => (
               <div class="modern-glass-card">
                 <div class="modern-card-top">
-                  <span class="modern-card-tag">{item.tag}</span>
-                  <span class="modern-card-pill">{item.stat}</span>
+                  <span class="modern-card-tag">{tr(item.tag)}</span>
+                  <span class="modern-card-pill">{tr(item.stat)}</span>
                 </div>
-                <h3>{item.title}</h3>
-                <p>{item.desc}</p>
+                <h3>{tr(item.title)}</h3>
+                <p>{tr(item.desc)}</p>
               </div>
             )}
           </For>

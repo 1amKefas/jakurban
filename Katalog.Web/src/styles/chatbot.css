@@ -7,8 +7,9 @@
 }
 
 .jakurban-layout {
+  position: relative;
   display: flex;
-  height: 100vh;
+  height: 100%;
   width: 100%;
   max-width: 100%;
   background-color: #f9f9f9;
@@ -42,15 +43,35 @@
 }
 
 .brand-icon {
-  background: #000;
-  color: #fff;
-  width: 24px;
-  height: 24px;
+  background: #000000;
+  width: 30px;
+  height: 30px;
   display: flex;
   align-items: center;
   justify-content: center;
-  border-radius: 4px;
-  font-size: 14px;
+  border-radius: 50%;
+  overflow: hidden;
+  border: 1.5px solid #dac0a3;
+  flex-shrink: 0;
+}
+
+.brand-logo-img,
+.bot-avatar-img,
+.header-bot-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 15%;
+  display: block;
+}
+
+.header-bot-img {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: #000000;
+  border: 1.5px solid #dac0a3;
+  flex-shrink: 0;
 }
 
 .icon-btn {
@@ -229,16 +250,42 @@
 }
 
 .bot-avatar {
-  width: 28px;
-  height: 28px;
-  background-color: #fff;
-  border: 1px solid #e5e5e5;
-  border-radius: 6px;
+  width: 32px;
+  height: 32px;
+  background-color: #000000;
+  border: 1.5px solid #e2e8f0;
+  border-radius: 50%;
+  overflow: hidden;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 14px;
   flex-shrink: 0;
+}
+
+.chat-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.chat-fullscreen-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  border: 1px solid #e2e8f0;
+  background: #ffffff;
+  color: #334155;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.2s ease, color 0.2s ease, border-color 0.2s ease;
+}
+
+.chat-fullscreen-btn:hover {
+  background: #f1f5f9;
+  color: #0f2c59;
+  border-color: #cbd5e1;
 }
 
 .message-content {
@@ -454,10 +501,158 @@
   display: none;
 }
 
+/* ==========================================================================
+   FLOATING WIDGET SHELL & FULLSCREEN TOGGLE
+   ========================================================================== */
+
+.chatbot-widget-shell {
+  position: fixed;
+  bottom: 24px;
+  right: 24px;
+  width: 400px;
+  height: 580px;
+  max-height: calc(100vh - 48px);
+  border-radius: 20px;
+  overflow: hidden;
+  background: #ffffff;
+  border: 1px solid rgba(15, 44, 89, 0.12);
+  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.24);
+  z-index: 2500;
+  animation: chatWidgetPop 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.chatbot-widget-shell.is-fullscreen {
+  inset: 0;
+  bottom: 0;
+  right: 0;
+  width: 100vw;
+  height: 100dvh;
+  max-height: 100dvh;
+  border-radius: 0;
+  border: none;
+  box-shadow: none;
+}
+
+@keyframes chatWidgetPop {
+  from {
+    opacity: 0;
+    transform: translateY(16px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+/* Mode Widget Kecil (Desktop & Mobile): Sidebar jadi drawer internal + layout ringkas */
+.jakurban-layout.is-widget .chat-burger-btn {
+  display: inline-flex;
+}
+
+.jakurban-layout.is-widget .chat-sidebar-backdrop {
+  display: block;
+  position: absolute;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.42);
+  backdrop-filter: blur(2px);
+  z-index: 20;
+}
+
+.jakurban-layout.is-widget .sidebar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  width: 250px;
+  max-width: 82%;
+  height: 100%;
+  background-color: #ffffff;
+  z-index: 25;
+  box-shadow: 10px 0 28px rgba(0, 0, 0, 0.16);
+  transform: translateX(-100%);
+  transition: transform 0.28s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.jakurban-layout.is-widget .sidebar.open {
+  transform: translateX(0);
+}
+
+.jakurban-layout.is-widget .chat-main {
+  width: 100%;
+  height: 100%;
+}
+
+.jakurban-layout.is-widget .chat-header {
+  padding: 12px 14px;
+  border-bottom: 1px solid #ececec;
+  background: #ffffff;
+}
+
+.jakurban-layout.is-widget .chat-scroll-area {
+  padding: 14px 12px;
+}
+
+.jakurban-layout.is-widget .chat-content {
+  gap: 14px;
+  padding-bottom: 16px;
+}
+
+.jakurban-layout.is-widget .message-wrapper {
+  max-width: 96%;
+  gap: 8px;
+}
+
+.jakurban-layout.is-widget .message-content {
+  font-size: 14px;
+}
+
+.jakurban-layout.is-widget .rec-cards-grid {
+  grid-template-columns: 1fr;
+}
+
+.jakurban-layout.is-widget .input-container {
+  position: static;
+  transform: none;
+  width: 100%;
+  max-width: 100%;
+  padding: 10px 12px 12px;
+  background: #ffffff;
+  border-top: 1px solid #ececec;
+  gap: 6px;
+}
+
+.jakurban-layout.is-widget .input-pill {
+  padding: 6px 10px;
+  gap: 8px;
+}
+
+.jakurban-layout.is-widget .message-input {
+  font-size: 13.5px;
+  min-width: 0;
+}
+
+.jakurban-layout.is-widget .model-selector {
+  display: none;
+}
+
+.jakurban-layout.is-widget .disclaimer {
+  font-size: 10.5px;
+  text-align: center;
+}
+
 @media (max-width: 900px) {
+  .chatbot-widget-shell:not(.is-fullscreen) {
+    left: 12px;
+    right: 12px;
+    bottom: 14px;
+    width: auto;
+    height: 70dvh;
+    max-height: 540px;
+  }
+
   .jakurban-layout {
     position: relative;
-    height: 100dvh;
+    height: 100%;
     width: 100%;
     max-width: 100%;
     overflow: hidden;
@@ -469,24 +664,23 @@
 
   .chat-sidebar-backdrop {
     display: block;
-    position: fixed;
+    position: absolute;
     inset: 0;
     background: rgba(15, 23, 42, 0.45);
     backdrop-filter: blur(3px);
-    z-index: 998;
+    z-index: 20;
   }
 
-  /* Sidebar menjadi Slide-Out Drawer dari Kiri */
   .jakurban-layout .sidebar {
-    position: fixed;
+    position: absolute;
     top: 0;
     left: 0;
     bottom: 0;
     width: 270px;
-    max-width: 82vw;
-    height: 100dvh;
+    max-width: 82%;
+    height: 100%;
     background-color: #ffffff;
-    z-index: 999;
+    z-index: 25;
     box-shadow: 12px 0 32px rgba(0, 0, 0, 0.15);
     transform: translateX(-100%);
     transition: transform 0.3s cubic-bezier(0.16, 1, 0.3, 1);
@@ -501,7 +695,7 @@
 
   .chat-main {
     width: 100%;
-    height: 100dvh;
+    height: 100%;
     display: flex;
     flex-direction: column;
   }

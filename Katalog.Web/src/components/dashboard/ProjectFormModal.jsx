@@ -592,7 +592,7 @@ export default function ProjectFormModal(props) {
     }
 
     if (!String(props.projectForm.name || '').trim()) {
-      alert('Nama Project / Cluster wajib diisi!');
+      alert('Nama Proyek / Cluster wajib diisi!');
       return;
     }
 
@@ -644,7 +644,7 @@ export default function ProjectFormModal(props) {
             <div>
               <h2>{props.isEditing ? 'Edit Project Properti' : 'Tambah Project Baru'}</h2>
               <p class="modal-subtitle">
-                Atur informasi project, pilih Kecamatan, urutkan foto cover, dan assign foto ke unit.
+                Atur informasi proyek, pilih Kecamatan, urutkan foto cover, dan assign foto ke unit.
               </p>
             </div>
             <button type="button" class="btn-close" onClick={props.onClose} aria-label="Tutup Modal">
@@ -655,10 +655,10 @@ export default function ProjectFormModal(props) {
           <form onSubmit={handleModalSubmit} class="modal-body scrollable-body">
             {/* SECTION 1: INFORMASI & LOKASI KECAMATAN PROJECT */}
             <div class="form-section">
-              <h3 class="section-heading">1. Informasi & Lokasi Project / Cluster</h3>
+              <h3 class="section-heading">1. Informasi & Lokasi Proyek / Cluster</h3>
               <div class="form-grid">
                 <div class="input-group col-span-2">
-                  <label>Nama Project / Cluster *</label>
+                  <label>Nama Proyek / Cluster *</label>
                   <input
                     type="text"
                     placeholder="Cth: Cluster Emerald Residence"
@@ -669,7 +669,7 @@ export default function ProjectFormModal(props) {
                 </div>
 
                 <div class="input-group col-span-2">
-                  <label>Pilih Wilayah DKI Jakarta (Sampai Level Kecamatan)</label>
+                  <label>Pilih Lokasi</label>
                   <div class="location-cascade-grid two-cols">
                     <div class="input-group">
                       <span class="sub-label">1. Kota / Kab. Administrasi</span>
@@ -702,7 +702,7 @@ export default function ProjectFormModal(props) {
                 <div class="input-group col-span-2">
                   <label class="label-with-icon">
                     <ModalIcon.MapPin />
-                    <span>Lokasi Project Terformat (Kecamatan & Kota) *</span>
+                    <span>Lokasi Proyek*</span>
                   </label>
                   <input
                     type="text"
@@ -716,16 +716,16 @@ export default function ProjectFormModal(props) {
                 <div class="input-group col-span-2">
                   <label class="label-with-icon">
                     <ModalIcon.MapPin />
-                    <span>Embed Exact Location (Kode Iframe Google Maps / Link Maps / Koordinat Titik Persis)</span>
+                    <span>Link Lokasi</span>
                   </label>
                   <input
                     type="text"
-                    placeholder='Tempel <iframe src="https://www.google.com/maps/embed?...">, link Google Maps, atau koordinat (-6.2146, 106.8451)'
+                    placeholder='Link Google Maps, atau koordinat (-6.2146, 106.8451)'
                     value={props.projectForm.exactLocation || ''}
                     onInput={handleProjectInput('exactLocation')}
                   />
                   <span class="text-xs text-muted">
-                    Opsional: Buka Google Maps &rarr; Bagikan (Share) &rarr; Sematkan Peta (Embed a map) &rarr; Salin HTML, lalu tempel di sini untuk menampilkan titik lokasi persis.
+                    Opsional: Buka Google Maps &rarr; Bagikan (Share) &rarr; Sematkan Peta, lalu tempel di sini untuk menampilkan titik lokasi persis.
                   </span>
 
                   <Show when={(props.projectForm.exactLocation || '').trim()}>
@@ -755,10 +755,10 @@ export default function ProjectFormModal(props) {
             {/* SECTION 2: GALERI FOTO, RE-ARRANGE FOTO COVER, & ASSIGN KE UNIT */}
             <div class="form-section">
               <h3 class="section-heading">
-                2. Galeri Foto Project (Atur Cover PropertyCard & Assign ke Unit)
+                2. Galeri Foto Proyek (Atur Cover & Assign foto ke Unit)
               </h3>
               <p class="text-xs text-muted section-subhint">
-                Foto urutan #1 otomatis menjadi <strong>Cover Utama di PropertyCard</strong>. Foto yang diunggah otomatis dikompres ke WebP & disimpan di CDN.
+                Foto urutan #1 otomatis menjadi <strong>Cover Utama</strong>. 
               </p>
 
               <div class="form-grid">
@@ -790,7 +790,7 @@ export default function ProjectFormModal(props) {
                     <ModalIcon.Upload />
                     <span>
                       {isUploadingPhoto()
-                        ? 'Mengompres & mengunggah foto ke CDN...'
+                        ? 'Mengunggah foto...'
                         : 'Pilih Beberapa File Foto dari Perangkat'}
                     </span>
                   </label>
@@ -866,7 +866,7 @@ export default function ProjectFormModal(props) {
               <div class="section-header-inline">
                 <div>
                   <h3 class="section-heading no-margin">
-                    3. Daftar Unit di Project Ini ({props.projectForm.units.length})
+                    3. Daftar Unit di proyek Ini ({props.projectForm.units.length})
                   </h3>
                   <span class="text-xs text-muted">
                     Masukkan harga unit dalam angka digit penuh (contoh: 900000000).
@@ -1138,7 +1138,7 @@ export default function ProjectFormModal(props) {
                           class="btn-text"
                           onClick={() => handleEditUnitInModal(idx())}
                         >
-                          Edit & Foto
+                          Edit
                         </button>
                         <button
                           type="button"

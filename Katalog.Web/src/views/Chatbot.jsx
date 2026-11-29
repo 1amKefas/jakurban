@@ -1,26 +1,29 @@
 import { createSignal, createEffect, onMount, For, Show } from 'solid-js';
-import { apiService, getChatSessionId, resetChatSessionId, formatCompactRupiah, formatPublicLocation } from '../services/api';
-import { INITIAL_CHAT_GREETING, getFallbackBotResponse } from '../constants/defaultData';
+import {
+  apiService,
+  getChatSessionId,
+  resetChatSessionId,
+  formatCompactRupiah,
+  formatPublicLocation
+} from '../services/api';
+import { getFallbackBotResponse, getInitialChatGreeting } from '../constants/defaultData';
 import { Icons } from '../components/common/Icons';
 import ChatMarkdown from '../components/common/ChatMarkdown';
+import chatbotLogo from '../assets/img/JakHome AI.PNG';
 import '../styles/chatbot.css';
+import { t, isEn } from '../utils/i18n';
 
 
 export function Chatbot(props) {
-  const [messages, setMessages] = createSignal([INITIAL_CHAT_GREETING]);
+  const [messages, setMessages] = createSignal([getInitialChatGreeting()]);
   const [input, setInput] = createSignal('');
   const [isTyping, setIsTyping] = createSignal(false);
   const [streamingText, setStreamingText] = createSignal('');
   const [sessionId, setSessionId] = createSignal(getChatSessionId());
   const [isSidebarOpen, setIsSidebarOpen] = createSignal(false);
+  const [historyLoaded, setHistoryLoaded] = createSignal(false);
 
   let messagesEndRef;
-
-  const scrollToBottom = () => {
-    if (messagesEndRef) {
-      messagesEndRef.scrollIntoView({ behavior: 'smooth' });
-    }
-  };
 
   createEffect(() => {
     messages();
@@ -44,16 +47,20 @@ export function Chatbot(props) {
           text: m.text || '',
           recommendations: m.recommendations || []
         }));
-        setMessages([INITIAL_CHAT_GREETING, ...restored]);
+        setMessages([getInitialChatGreeting(), ...restored]);
       }
     } catch (err) {
       console.warn('Belum ada riwayat sesi di server:', err.message);
+    } finally {
+      setHistoryLoaded(true);
     }
+  });
 
-    if (props.initialPrompt) {
-      const promptToRun = props.initialPrompt;
+  createEffect(() => {
+    const promptToRun = props.initialPrompt;
+    if (historyLoaded() && promptToRun && !isTyping()) {
       props.onPromptConsumed?.();
-      await sendMessage(promptToRun);
+      sendMessage(promptToRun);
     }
   });
 
@@ -87,7 +94,16 @@ export function Chatbot(props) {
     }
     const newUuid = resetChatSessionId();
     setSessionId(newUuid);
-    setMessages([{ ...INITIAL_CHAT_GREETING, id: Date.now() }]);
+    setMessages([{ ...getInitialChatGreeting(), id: Date.now() }]);
+  };
+
+  const handleExitChat = () => {
+    setIsSidebarOpen(false);
+    if (props.onClose) {
+      props.onClose();
+    } else {
+      props.setView?.('catalog');
+    }
   };
 
   const sendMessage = async (textToSend) => {
@@ -141,7 +157,11 @@ export function Chatbot(props) {
       console.warn('Streaming AI gagal, memakai respons fallback:', err.message);
       setMessages((prev) => [
         ...prev,
-        { id: Date.now() + 1, sender: 'bot', text: accumulated.trim() || getFallbackBotResponse(trimmed) }
+        {
+          id: Date.now() + 1,
+          sender: 'bot',
+          text: accumulated.trim() || getFallbackBotResponse(trimmed)
+        }
       ]);
     } finally {
       if (currentReqId === activeRequestId) {
@@ -158,38 +178,39 @@ export function Chatbot(props) {
     }
   };
 
-  const handleQuickAsk = (question) => () => { 
+  const handleQuickAsk = (question) => () => {
     setIsSidebarOpen(false);
     sendMessage(question);
   };
 
   return (
-    <div class="jakurban-layout">
-      {/* TAMBAHKAN BACKDROP INI TEPAT DI ATAS <aside> */}
+    <div class={`jakurban-layout ${props.isFullscreen ? 'is-fullscreen' : 'is-widget'}`}>
       <Show when={isSidebarOpen()}>
         <div class="chat-sidebar-backdrop" onClick={() => setIsSidebarOpen(false)}></div>
       </Show>
+
       {/* SIDEBAR */}
       <aside class={`sidebar ${isSidebarOpen() ? 'open' : ''}`}>
         <div class="sidebar-header">
           <div class="brand">
             <div class="brand-icon">
-              <Icons.Sparkles />
+              <img src={chatbotLogo} alt="JakHome AI" class="brand-logo-img" />
             </div>
             <span class="brand-name">JakHome AI</span>
           </div>
           <div class="sidebar-actions">
             <button
+              type="button"
               class="icon-btn"
-              aria-label="Tutup atau Kembali"
+              aria-label="Tutup Menu"
               onClick={() => {
-                if (window.innerWidth <= 900) {
-                  setIsSidebarOpen(false);
+                if (props.isFullscreen && window.innerWidth > 900) {
+                  handleExitChat();
                 } else {
-                  props.setView?.('catalog');
+                  setIsSidebarOpen(false);
                 }
               }}
-              title="Tutup / Kembali"
+              title="Tutup"
             >
               <Icons.Close />
             </button>
@@ -198,6 +219,7 @@ export function Chatbot(props) {
 
         <div class="sidebar-nav">
           <button
+            type="button"
             class="nav-item new-chat"
             onClick={() => {
               setIsSidebarOpen(false);
@@ -205,54 +227,60 @@ export function Chatbot(props) {
             }}
           >
             <Icons.PlusCircle />
-            <span>Percakapan Baru</span>
+            <span>{t('chatNewConv')}</span>
           </button>
           <button
+            type="button"
             class="nav-item"
-            onClick={handleQuickAsk('Tampilkan daftar project dan unit yang tersedia saat ini')}
+            onClick={handleQuickAsk(t('chatCheckUnitsPrompt'))}
           >
             <Icons.BuildingArea />
-            <span>Cek Unit Tersedia</span>
+            <span>{t('chatCheckUnits')}</span>
           </button>
           <button
+            type="button"
             class="nav-item"
-            onClick={handleQuickAsk('Bagaimana simulasi perhitungan cicilan KPR?')}
+            onClick={handleQuickAsk(t('chatKprPrompt'))}
           >
             <Icons.Calculator />
-            <span>Simulasi KPR</span>
+            <span>{t('chatKprSim')}</span>
           </button>
           <button
+            type="button"
             class="nav-item"
             onClick={() => {
-              setIsSidebarOpen(false);
+              handleExitChat();
               props.setView?.('catalog');
             }}
           >
             <Icons.Grid />
-            <span>Kembali ke Katalog</span>
+            <span>{t('chatBackCatalog')}</span>
           </button>
         </div>
 
         <div class="sidebar-history">
           <div class="history-section">
-            <div class="section-title">Pertanyaan Cepat</div>
+            <div class="section-title">{t('chatQuickTitle')}</div>
             <button
+              type="button"
               class="history-item"
-              onClick={handleQuickAsk('Rekomendasi rumah 3 kamar tidur yang masih tersedia')}
+              onClick={handleQuickAsk(t('chatQuick1Prompt'))}
             >
-              Rumah 3 Kamar Tidur
+              {t('chatQuick1Label')}
             </button>
             <button
+              type="button"
               class="history-item"
-              onClick={handleQuickAsk('Project properti di area Jakarta Selatan')}
+              onClick={handleQuickAsk(t('chatQuick2Prompt'))}
             >
-              Area Jakarta Selatan
+              {t('chatQuick2Label')}
             </button>
             <button
+              type="button"
               class="history-item"
-              onClick={handleQuickAsk('Ada hunian ramah kantong untuk keluarga muda?')}
+              onClick={handleQuickAsk(t('chatQuick3Prompt'))}
             >
-              Hunian Keluarga Muda
+              {t('chatQuick3Label')}
             </button>
           </div>
         </div>
@@ -263,7 +291,7 @@ export function Chatbot(props) {
               <Icons.ShieldCheck />
             </div>
             <div class="session-meta">
-              <span class="username">Sesi Privat</span>
+              <span class="username">{t('chatPrivateSession')}</span>
               <span class="session-uuid">ID: {String(sessionId()).slice(0, 8)}...</span>
             </div>
           </div>
@@ -278,7 +306,7 @@ export function Chatbot(props) {
               type="button"
               class="chat-burger-btn"
               onClick={() => setIsSidebarOpen(true)}
-              aria-label="Buka Sidebar"
+              aria-label="Buka Menu"
             >
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
                 <line x1="3" y1="6" x2="21" y2="6"></line>
@@ -286,12 +314,44 @@ export function Chatbot(props) {
                 <line x1="3" y1="18" x2="21" y2="18"></line>
               </svg>
             </button>
-            <Icons.Sparkles />
-            <span>Asisten AI</span>
+            <img src={chatbotLogo} alt="JakHome AI" class="header-bot-img" />
+            <span>JakHome AI</span>
           </div>
-          <button class="share-btn" onClick={handleStartNewChat}>
-            Sesi Baru
-          </button>
+
+          <div class="chat-header-actions">
+            <Show when={props.onToggleFullscreen}>
+              <button
+                type="button"
+                class="chat-fullscreen-btn"
+                onClick={props.onToggleFullscreen}
+                aria-label={props.isFullscreen ? 'Perkecil ke Widget' : 'Tampilan Layar Penuh'}
+                title={props.isFullscreen ? 'Perkecil ke Widget' : 'Layar Penuh'}
+              >
+                <Show
+                  when={props.isFullscreen}
+                  fallback={
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <polyline points="15 3 21 3 21 9"></polyline>
+                      <polyline points="9 21 3 21 3 15"></polyline>
+                      <line x1="21" y1="3" x2="14" y2="10"></line>
+                      <line x1="3" y1="21" x2="10" y2="14"></line>
+                    </svg>
+                  }
+                >
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="4 14 10 14 10 20"></polyline>
+                    <polyline points="20 10 14 10 14 4"></polyline>
+                    <line x1="14" y1="10" x2="21" y2="3"></line>
+                    <line x1="3" y1="21" x2="10" y2="14"></line>
+                  </svg>
+                </Show>
+              </button>
+            </Show>
+
+            <button type="button" class="share-btn" onClick={handleExitChat}>
+              {t('chatExit')}
+            </button>
+          </div>
         </header>
 
         <div class="chat-scroll-area">
@@ -301,7 +361,7 @@ export function Chatbot(props) {
                 <div class={`message-wrapper ${msg.sender === 'user' ? 'is-user' : 'is-bot'}`}>
                   <Show when={msg.sender === 'bot'}>
                     <div class="bot-avatar">
-                      <Icons.Sparkles />
+                      <img src={chatbotLogo} alt="JakHome AI" class="bot-avatar-img" />
                     </div>
                   </Show>
                   <div class="message-content">
@@ -312,7 +372,6 @@ export function Chatbot(props) {
                       <ChatMarkdown text={msg.text} />
                     </Show>
 
-                    {/* Daftar kartu rekomendasi unit hasil pencarian RAG */}
                     <Show when={msg.recommendations && msg.recommendations.length > 0}>
                       <div class="rec-cards-grid">
                         <For each={msg.recommendations}>
@@ -326,17 +385,23 @@ export function Chatbot(props) {
                                 {formatCompactRupiah(rec.price)}
                               </div>
                               <div class="rec-card-specs">
-                                LT {rec.landArea || '-'}m² • LB {rec.buildArea || '-'}m² • {rec.beds} KT
+                                {isEn()
+                                  ? `Land ${rec.landArea || '-'}m² • Bldg ${rec.buildArea || '-'}m² • ${rec.beds} BR`
+                                  : `LT ${rec.landArea || '-'}m² • LB ${rec.buildArea || '-'}m² • ${rec.beds} KT`}
                               </div>
                               <div class="rec-card-actions">
                                 <button
                                   type="button"
                                   class="rec-btn-outline"
                                   onClick={() =>
-                                    sendMessage(`Tolong hitung simulasi KPR untuk unit ${rec.name} di ${rec.projectName}`)
+                                    sendMessage(
+                                      isEn()
+                                        ? `Please calculate the mortgage (KPR) simulation for unit ${rec.name} at ${rec.projectName}`
+                                        : `Tolong hitung simulasi KPR untuk unit ${rec.name} di ${rec.projectName}`
+                                    )
                                   }
                                 >
-                                  Hitung KPR
+                                  {t('chatCalcKpr')}
                                 </button>
                                 <Show when={props.onSelectRecommendedUnit}>
                                   <button
@@ -344,7 +409,7 @@ export function Chatbot(props) {
                                     class="rec-btn-solid"
                                     onClick={() => props.onSelectRecommendedUnit(rec)}
                                   >
-                                    Lihat Unit
+                                    {t('chatViewUnit')}
                                   </button>
                                 </Show>
                               </div>
@@ -361,13 +426,13 @@ export function Chatbot(props) {
             <Show when={isTyping()}>
               <div class="message-wrapper is-bot">
                 <div class="bot-avatar">
-                  <Icons.Sparkles />
+                  <img src={chatbotLogo} alt="JakHome AI" class="bot-avatar-img" />
                 </div>
                 <Show
                   when={streamingText().length > 0}
                   fallback={
                     <div class="message-content typing">
-                      Berpikir...
+                      {t('chatThinking')}
                     </div>
                   }
                 >
@@ -382,11 +447,11 @@ export function Chatbot(props) {
         </div>
 
         <div class="input-container">
-          <div class="input-pill">  
+          <div class="input-pill">
             <input
               type="text"
               class="message-input"
-              placeholder="Tanyakan lokasi, tipe unit, luas tanah, atau simulasi KPR..."
+              placeholder={t('chatPlaceholder')}
               value={input()}
               onInput={(e) => setInput(e.currentTarget.value)}
               onKeyDown={handleKeyDown}
@@ -407,7 +472,7 @@ export function Chatbot(props) {
             </div>
           </div>
           <div class="disclaimer">
-            Setiap sesi menggunakan UUID unik agar percakapan anda tetap privat dan faktual.
+            {t('chatDisclaimer')}
           </div>
         </div>
       </main>

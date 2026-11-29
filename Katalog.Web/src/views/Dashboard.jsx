@@ -1033,9 +1033,6 @@ export default function Dashboard(props) {
                               <span class="media-pill">
                                 <SvgIcon.Image /> {photos().length} Foto
                               </span>
-                              <span class="media-pill">
-                                <SvgIcon.Video /> {videos().length} Video
-                              </span>
                             </div>
                           </td>
                           <td>

@@ -4,6 +4,7 @@ import {
   DEFAULT_HOMEPAGE_CONFIG,
   normalizeDriveImageUrl
 } from '../../constants/homepageDefault';
+import { tr } from '../../utils/autoTranslate';
 
 /**
  * Komponen banner utama (Hero Section) dengan dukungan Billboard latar belakang
@@ -95,16 +96,16 @@ export default function Hero(props) {
 
       {/* LAYER 2: KONTEN UTAMA (TEKS & SEARCH BAR TETAP DI DEPAN) */}
       <div class="container hero-content">
-        <h1 class="hero-title-multiline">{hero().title}</h1>
-        <p>{hero().subtitle}</p>
-        <SearchBar onSearch={props.onSearch} placeholder={hero().searchPlaceholder} />
+        <h1 class="hero-title-multiline">{tr(hero().title)}</h1>
+        <p>{tr(hero().subtitle)}</p>
+        <SearchBar onSearch={props.onSearch} placeholder={tr(hero().searchPlaceholder)} />
       </div>
 
       {/* KONTROL HALUS DI BAGIAN BAWAH HERO (HANYA MUNCUL JIKA ADA CAPTION ATAU >1 BILLBOARD) */}
       <Show when={hasBillboard() && (activeBillboards().length > 1 || currentBillboard()?.caption)}>
         <div class="hero-billboard-footer">
           <Show when={currentBillboard()?.caption}>
-            <span class="hero-billboard-caption">{currentBillboard().caption}</span>
+            <span class="hero-billboard-caption">{tr(currentBillboard().caption)}</span>
           </Show>
 
           <Show when={activeBillboards().length > 1}>
