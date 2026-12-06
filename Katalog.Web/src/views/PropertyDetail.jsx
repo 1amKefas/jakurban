@@ -6,6 +6,7 @@ import { formatPublicLocation } from '../services/api';
 import KprSimulator from '../components/catalog/KprSimulator';
 import { t, isEn, getActiveAgentContact, translateStatus } from '../utils/i18n';
 import { tr } from '../utils/autoTranslate';
+import { escapeCssUrl } from '../services/api';
 
 const parseInlineFormatting = (lineText) => {
   const tokenRegex = /(\*\*[^*]+\*\*|\*[^*]+\*|\[[^\]]+\]\([^)]+\)|https?:\/\/[^\s<]+)/g;
@@ -146,7 +147,7 @@ export function DetailHeroCarousel(props) {
       <div class="hero-carousel-stage uncropped">
         <div
           class="hero-carousel-ambient-bg"
-          style={{ 'background-image': `url("${currentPhoto()}")` }}
+          style={{ 'background-image': `url("${escapeCssUrl(currentPhoto())}")` }}
         ></div>
         <img
           src={currentPhoto()}

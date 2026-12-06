@@ -1,4 +1,4 @@
-import { createSignal, createEffect, createMemo, For, Show } from 'solid-js';
+import { createSignal, createEffect, createMemo, untrack, For, Show } from 'solid-js';
 import { formatCompactRupiah, parseSmartRupiahNumber } from '../../services/api';
 import { t, isEn } from '../../utils/i18n';
 
@@ -31,6 +31,7 @@ const KPR_PROGRAMS = [
 
 export default function KprSimulator(props) {
   const unitsList = createMemo(() => (Array.isArray(props.units) ? props.units : []));
+  const currencyPrefix = () => (isEn() ? 'IDR' : 'Rp');
 
   const resolveInitialPrice = () => {
     const direct = parseSmartRupiahNumber(props.initialPrice);
@@ -56,25 +57,22 @@ export default function KprSimulator(props) {
 
   const formatInputRupiahText = (num, preserveExact = false) => {
     if (!num || num <= 0) return '0';
-    let clean;
+    const en = isEn();
+
     if (preserveExact) {
       if (num >= 1000000000) {
-        const val = Number((num / 1000000000).toFixed(4)).toString().replace('.', ',');
-        clean = `${val} Miliar`;
-      } else if (num >= 1000000) {
-        const val = Number((num / 1000000).toFixed(2)).toString().replace('.', ',');
-        clean = `${val} Juta`;
-      } else {
-        clean = num.toLocaleString('id-ID');
+        const valStr = Number((num / 1000000000).toFixed(4)).toString();
+        return en ? `${valStr} Billion` : `${valStr.replace('.', ',')} Miliar`;
       }
-    } else {
-      clean = formatCompactRupiah(num).replace(/^Rp\s+/i, '');
+      if (num >= 1000000) {
+        const valStr = Number((num / 1000000).toFixed(2)).toString();
+        return en ? `${valStr} Million` : `${valStr.replace('.', ',')} Juta`;
+      }
+      return num.toLocaleString(en ? 'en-US' : 'id-ID');
     }
 
-    if (isEn()) {
-      return clean.replace(/Miliar/gi, 'Billion').replace(/Juta/gi, 'Million');
-    }
-    return clean;
+    // Hapus prefix "Rp " maupun "IDR " agar tidak pernah tampil dobel ("Rp IDR ...")
+    return formatCompactRupiah(num).replace(/^(Rp|IDR)\s+/i, '');
   };
 
   const dpAmount = createMemo(() => {
@@ -121,20 +119,26 @@ export default function KprSimulator(props) {
     });
   };
 
-  // Sinkronisasi ulang harga & perhitungan otomatis setiap kali unit atau properti berganti
+  // Sinkronisasi ulang HANYA saat properti/unit dari props berubah (untrack programId & tenorYears!)
   createEffect(() => {
+    props.projectName;
+    props.unitName;
     const units = unitsList();
     const targetPrice = resolveInitialPrice();
     const defaultDp = props.defaultDpPercent ?? 30;
 
-    if (!parseSmartRupiahNumber(props.initialPrice) && units.length > 0) {
+    if (props.selectedUnitId) {
+      setSelectedUnitId(props.selectedUnitId);
+    } else if (units.length > 0) {
       setSelectedUnitId(units[0].id || units[0].name);
     }
 
     if (targetPrice > 0) {
       setPriceNum(targetPrice);
       setDpPercent(defaultDp);
-      runCalculation(targetPrice, defaultDp, programId(), tenorYears());
+      untrack(() => {
+        runCalculation(targetPrice, defaultDp, programId(), tenorYears());
+      });
     }
   });
 
@@ -176,7 +180,11 @@ export default function KprSimulator(props) {
 
   const handleDpInput = (e) => {
     const raw = e.currentTarget.value;
-    setDpPercent(raw === '' ? '' : Number(raw));
+    const nextVal = raw === '' ? '' : Number(raw);
+    setDpPercent(nextVal);
+    if (raw !== '' && !Number.isNaN(nextVal)) {
+      runCalculation(priceNum(), nextVal, programId(), tenorYears());
+    }
   };
 
   const handleDpBlur = () => {
@@ -186,11 +194,22 @@ export default function KprSimulator(props) {
         ? 0
         : Math.min(90, Math.max(0, Number(raw)));
     setDpPercent(clamped);
+    runCalculation(priceNum(), clamped, programId(), tenorYears());
+  };
+
+  const handleProgramChange = (e) => {
+    const nextProg = e.currentTarget.value;
+    setProgramId(nextProg);
+    runCalculation(priceNum(), dpPercent(), nextProg, tenorYears());
   };
 
   const handleTenorInput = (e) => {
     const raw = e.currentTarget.value;
-    setTenorYears(raw === '' ? '' : Number(raw));
+    const nextVal = raw === '' ? '' : Number(raw);
+    setTenorYears(nextVal);
+    if (raw !== '' && !Number.isNaN(nextVal) && nextVal > 0) {
+      runCalculation(priceNum(), dpPercent(), programId(), nextVal);
+    }
   };
 
   const handleTenorBlur = () => {
@@ -200,6 +219,7 @@ export default function KprSimulator(props) {
         ? 15
         : Math.min(35, Math.max(1, Number(raw)));
     setTenorYears(clamped);
+    runCalculation(priceNum(), dpPercent(), programId(), clamped);
   };
 
   return (
@@ -218,7 +238,6 @@ export default function KprSimulator(props) {
 
       <div class="kpr-card-body">
         <div class="kpr-form-inner">
-          {/* Dropdown pilih unit bila di halaman PropertyDetail */}
           <Show when={unitsList().length > 1 && !props.isUnitLocked}>
             <div class="kpr-field-stack">
               <label class="kpr-label">{t('kprSelectUnitLabel')}</label>
@@ -238,13 +257,12 @@ export default function KprSimulator(props) {
             </div>
           </Show>
 
-          {/* Harga Properti */}
           <div class="kpr-row-inline">
             <label class="kpr-label">
               {t('kprPropertyPrice')} <span class="kpr-required-star">*</span>
             </label>
             <div class="kpr-input-addon-box">
-              <span class="kpr-prefix">Rp</span>
+              <span class="kpr-prefix">{currencyPrefix()}</span>
               <input
                 type="text"
                 class="kpr-input-right"
@@ -257,7 +275,6 @@ export default function KprSimulator(props) {
             </div>
           </div>
 
-          {/* Uang Muka (DP Default 30%) */}
           <div class="kpr-field-stack">
             <label class="kpr-label">{t('kprDownPayment')}</label>
             <div class="kpr-dp-combined-box">
@@ -271,7 +288,7 @@ export default function KprSimulator(props) {
                 onBlur={handleDpBlur}
               />
               <span class="kpr-dp-divider">%</span>
-              <span class="kpr-dp-divider">Rp</span>
+              <span class="kpr-dp-divider">{currencyPrefix()}</span>
               <input
                 type="text"
                 class="kpr-dp-nominal-display"
@@ -281,13 +298,12 @@ export default function KprSimulator(props) {
             </div>
           </div>
 
-          {/* Pilihan Program KPR */}
           <div class="kpr-field-stack">
             <label class="kpr-label">{t('kprProgramLabel')}</label>
             <select
               class="kpr-select"
               value={programId()}
-              onChange={(e) => setProgramId(e.currentTarget.value)}
+              onChange={handleProgramChange}
             >
               <For each={KPR_PROGRAMS}>
                 {(prog) => (
@@ -299,7 +315,6 @@ export default function KprSimulator(props) {
             </select>
           </div>
 
-          {/* Jangka Waktu (Tenor) */}
           <div class="kpr-row-inline">
             <label class="kpr-label">{t('kprTenorLabel')}</label>
             <div class="kpr-tenor-box">
@@ -324,20 +339,19 @@ export default function KprSimulator(props) {
             {t('kprSimulateBtn')}
           </button>
 
-          {/* Hasil Simulasi Ringkas */}
           <Show when={simulatedResult()}>
             {(res) => (
               <div class="kpr-result-panel">
                 <div class="kpr-result-main">
                   <span>{t('kprMonthlyInstallment')}</span>
                   <strong>
-                    Rp {formatInputRupiahText(res().monthlyPayment)}
+                    {currencyPrefix()} {formatInputRupiahText(res().monthlyPayment)}
                     <small>/{isEn() ? 'mo' : 'bln'}</small>
                   </strong>
                 </div>
                 <div class="kpr-result-row">
                   <span>DP ({res().dpPercent}%):</span>
-                  <strong>Rp {formatInputRupiahText(res().dpNominal)}</strong>
+                  <strong>{currencyPrefix()} {formatInputRupiahText(res().dpNominal)}</strong>
                 </div>
                 <div class="kpr-result-row">
                   <span>
@@ -345,7 +359,7 @@ export default function KprSimulator(props) {
                       ? `Loan (${100 - res().dpPercent}%):`
                       : `Plafon KPR (${100 - res().dpPercent}%):`}
                   </span>
-                  <strong>Rp {formatInputRupiahText(res().loanPrincipal)}</strong>
+                  <strong>{currencyPrefix()} {formatInputRupiahText(res().loanPrincipal)}</strong>
                 </div>
               </div>
             )}

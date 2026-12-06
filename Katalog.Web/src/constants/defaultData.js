@@ -1,6 +1,7 @@
 import { isEn, t } from '../utils/i18n';
 
-const BASE_DEFAULT_UNSPLASH = 'https://images.unsplash.com/photo-1600585154340-be6161a56a0c?auto=format&fit=crop&q=80';
+const BASE_DEFAULT_UNSPLASH =
+  '[https://images.unsplash.com/photo-1600585154340-be6161a56a0c?auto=format&fit=crop&q=80](https://images.unsplash.com/photo-1600585154340-be6161a56a0c?auto=format&fit=crop&q=80)';
 
 export const DEFAULT_COVER_IMG = `${BASE_DEFAULT_UNSPLASH}&w=600`;
 export const DEFAULT_THUMB_IMG = `${BASE_DEFAULT_UNSPLASH}&w=200`;
@@ -22,7 +23,7 @@ export const createDefaultUnitForm = () => ({
   carport: 1,
   status: 'Tersedia',
   description: '',
-  photos: [],
+  photos: []
 });
 
 export const createDefaultProjectForm = () => ({
@@ -30,14 +31,11 @@ export const createDefaultProjectForm = () => ({
   name: '',
   exactLocation: '',
   location: '',
+  electricity: 2200,
   description: '',
   photos: [],
-  videos: [],
   units: []
 });
-
-// Tetap export konstanta lama untuk kompatibilitas
-export const INITIAL_CHAT_GREETING = getInitialChatGreeting();
 
 export const getFallbackBotResponse = (userText = '') => {
   const textLower = String(userText).toLowerCase();
@@ -45,25 +43,25 @@ export const getFallbackBotResponse = (userText = '') => {
 
   if (isEn()) {
     if (hasAny(['location', 'area', 'jakarta'])) {
-      return 'Based on your preference, I recommend South Jakarta areas such as Setiabudi and Kemang for strategic access to business districts.';
+      return 'We have residential clusters across strategic Jakarta areas. Please browse the catalog filters or tell me your preferred Jakarta region and budget in IDR.';
     }
     if (hasAny(['kpr', 'mortgage', 'installment', 'simulate'])) {
-      return 'For a mortgage (KPR) simulation, please share the property price and preferred loan tenure. Typical mortgage rates currently range around 7–9% per year.';
+      return 'For a mortgage (KPR) simulation, please share the property price in IDR and preferred tenure. Reference rates typically range from 6.5% to 8.0% per year with a 30% standard DP.';
     }
     if (hasAny(['unit', 'available', 'stock'])) {
-      return 'We currently have available units across several Jakarta clusters. Let me know your preferred budget or bedroom count.';
+      return 'We currently have available units across our active Jakarta clusters. Let me know your preferred budget (in IDR) or bedroom count.';
     }
-    return 'Thank you for your question. Our team will be happy to recommend the best unit for your needs.';
+    return 'Thank you for your question. Our AI server is currently busy—please try again shortly or contact our official marketing team via WhatsApp.';
   }
 
-  if (hasAny(['lokasi', 'area'])) {
-    return 'Berdasarkan preferensi Anda, saya merekomendasikan area Jakarta Selatan seperti Setiabudi dan Kemang yang memiliki akses strategis ke pusat bisnis.';
+  if (hasAny(['lokasi', 'area', 'jakarta'])) {
+    return 'Kami memiliki beberapa pilihan cluster di area strategis Jakarta. Silakan gunakan filter lokasi pada katalog atau sebutkan area Jakarta dan kisaran budget (Rupiah) yang Anda cari.';
   }
-  if (hasAny(['kpr', 'hitung', 'simulasi'])) {
-    return 'Untuk simulasi KPR, saya memerlukan informasi harga properti dan tenor yang diinginkan. Rata-rata bunga KPR saat ini berkisar 7-9% per tahun.';
+  if (hasAny(['kpr', 'hitung', 'simulasi', 'cicilan'])) {
+    return 'Untuk simulasi KPR, silakan sebutkan harga properti dalam Rupiah dan tenor yang diinginkan. Acuan bunga KPR saat ini berkisar 6,5%–8,0% per tahun dengan standar DP 30%.';
   }
   if (hasAny(['unit', 'tersedia', 'stok'])) {
-    return 'Saat ini kami memiliki beberapa unit tersedia di berbagai cluster. Silakan sebutkan budget atau jumlah kamar yang Anda cari.';
+    return 'Saat ini tersedia beberapa pilihan tipe unit di katalog utama kami. Silakan sebutkan budget atau jumlah kamar tidur yang Anda butuhkan.';
   }
-  return 'Terima kasih atas pertanyaan Anda. Tim kami akan segera membantu memberikan rekomendasi unit terbaik.';
+  return 'Terima kasih atas pertanyaan Anda. Layanan AI sedang sibuk sesaat—silakan coba kirim ulang atau hubungi tim marketing resmi kami melalui WhatsApp.';
 };

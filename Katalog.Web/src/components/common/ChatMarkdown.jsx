@@ -1,9 +1,5 @@
 import { createMemo, For } from 'solid-js';
 
-/**
- * Membersihkan em-dash / en-dash khas AI (— / –) di dalam teks prosa,
- * sambil tetap menjaga rentang angka (misal 15–20 -> 15-20).
- */
 const cleanAiDashes = (text = '') =>
   String(text)
     .replace(/(\d)\s*[–—]\s*(\d)/g, '$1-$2')
@@ -18,30 +14,45 @@ const splitTableCells = (line) =>
     .trim()
     .replace(/^\|/, '')
     .replace(/\|$/, '')
-    .split('|')
-    .map((cell) => cell.trim());
+    .split(/(?<!\\)\|/)
+    .map((cell) => cell.replace(/\\\|/g, '|').trim());
 
-/**
- * Merender format inline: **bold**, *italic*, `code`, dan [link](url)
- * tanpa menampilkan karakter ** atau * mentah (termasuk saat sedang streaming).
- */
+const splitTrailingPunctuation = (url) => {
+  const match = url.match(/^(.*?)([.,;:!?)\]]+)$/);
+  if (!match) return { cleanUrl: url, trailing: '' };
+  return { cleanUrl: match[1], trailing: match[2] };
+};
+
 const renderInline = (rawLine, isStreaming = false) => {
   let line = cleanAiDashes(rawLine);
 
-  // Sembunyikan ** gantung di ujung kalimat saat token masih mengalir (streaming)
   if (isStreaming) {
     line = line.replace(/\*\*$/, '');
   }
 
+  // Mendukung ***bold italic***, **bold (termasuk *italic* di dalamnya)**, `code`, [link](url), *italic*, dan bare URL
   const tokenRegex =
-    /(\*\*[^*\n]+\*\*|`[^`\n]+`|\[[^\]]+\]\([^)]+\)|\*[^\s*](?:[^*\n]*[^\s*])?\*|https?:\/\/[^\s<]+)/g;
+    /(\*\*\*[^*\n]+\*\*\*|\*\*(?:[^*\n]|\*(?!\*))+\*\*|`[^`\n]+`|\[[^\]]+\]\([^)]+\)|\*[^\s*](?:[^*\n]*[^\s*])?\*|https?:\/\/[^\s<]+)/g;
   const parts = line.split(tokenRegex);
 
   return parts.map((part) => {
     if (!part) return null;
 
+    if (part.startsWith('***') && part.endsWith('***') && part.length > 6) {
+      return (
+        <strong class="chat-md-bold">
+          <em class="chat-md-italic">{part.slice(3, -3)}</em>
+        </strong>
+      );
+    }
+
     if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
-      return <strong class="chat-md-bold">{part.slice(2, -2)}</strong>;
+      const inner = part.slice(2, -2);
+      return (
+        <strong class="chat-md-bold">
+          {inner.includes('*') ? renderInline(inner, isStreaming) : inner}
+        </strong>
+      );
     }
 
     if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
@@ -50,9 +61,13 @@ const renderInline = (rawLine, isStreaming = false) => {
 
     const linkMatch = part.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
     if (linkMatch) {
-      const href = /^https?:\/\/|^mailto:|^tel:/i.test(linkMatch[2].trim())
-        ? linkMatch[2].trim()
-        : `https://${linkMatch[2].trim()}`;
+      const rawHref = linkMatch[2].trim();
+      const isSafeHref = /^https?:\/\/|^mailto:|^tel:/i.test(rawHref);
+      const href = isSafeHref
+        ? rawHref
+        : /^javascript:/i.test(rawHref)
+        ? '#'
+        : `https://${rawHref}`;
       return (
         <a href={href} target="_blank" rel="noopener noreferrer" class="chat-md-link">
           {linkMatch[1]}
@@ -65,14 +80,17 @@ const renderInline = (rawLine, isStreaming = false) => {
     }
 
     if (/^https?:\/\/[^\s<]+$/i.test(part)) {
+      const { cleanUrl, trailing } = splitTrailingPunctuation(part);
       return (
-        <a href={part} target="_blank" rel="noopener noreferrer" class="chat-md-link">
-          {part}
-        </a>
+        <>
+          <a href={cleanUrl} target="_blank" rel="noopener noreferrer" class="chat-md-link">
+            {cleanUrl}
+          </a>
+          {trailing}
+        </>
       );
     }
 
-    // Jika saat streaming ada ** pembuka yang belum tertutup di akhir baris, tetap tampilkan bold tanpa **
     if (isStreaming && part.includes('**')) {
       const [before, ...rest] = part.split('**');
       return (
@@ -103,20 +121,47 @@ export default function ChatMarkdown(props) {
         continue;
       }
 
-      // 1. Tabel Markdown (Header + baris pemisah |---| + baris isi)
+      // 1. Blok Kode Berpagar (```)
+      if (trimmed.startsWith('```')) {
+        const codeLines = [];
+        i++;
+        while (i < lines.length && !lines[i].trim().startsWith('```')) {
+          codeLines.push(lines[i]);
+          i++;
+        }
+        if (i < lines.length) i++;
+        result.push({ type: 'codeblock', content: codeLines.join('\n') });
+        continue;
+      }
+
+      // 2. Blockquote (> ...)
+      if (/^>\s?/.test(trimmed)) {
+        const quoteLines = [];
+        while (i < lines.length && /^>\s?/.test(lines[i].trim())) {
+          quoteLines.push(lines[i].trim().replace(/^>\s?/, ''));
+          i++;
+        }
+        result.push({ type: 'blockquote', content: quoteLines.join(' ') });
+        continue;
+      }
+
+      // 3. Tabel Markdown
       if (
         trimmed.includes('|') &&
         i + 1 < lines.length &&
         isTableSeparatorRow(lines[i + 1])
       ) {
         const headers = splitTableCells(trimmed);
-        i += 2; // Lewati header & separator
+        i += 2;
         const rows = [];
 
         while (i < lines.length && lines[i].trim().includes('|')) {
           const rowLine = lines[i].trim();
           if (!isTableSeparatorRow(rowLine)) {
-            rows.push(splitTableCells(rowLine));
+            const cells = splitTableCells(rowLine);
+            // Ratakan jumlah kolom agar konsisten dengan header
+            while (cells.length < headers.length) cells.push('');
+            rows.push(cells.slice(0, headers.length));
           }
           i++;
         }
@@ -125,14 +170,14 @@ export default function ChatMarkdown(props) {
         continue;
       }
 
-      // 2. Garis pemisah (--- / ***)
+      // 4. Garis pemisah
       if (/^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
         result.push({ type: 'hr' });
         i++;
         continue;
       }
 
-      // 3. Heading (# s.d. ######) tanpa memunculkan tanda #
+      // 5. Heading (# s.d. ######)
       const headingMatch = trimmed.match(/^(#{1,6})\s+(.*)$/);
       if (headingMatch) {
         result.push({
@@ -144,47 +189,43 @@ export default function ChatMarkdown(props) {
         continue;
       }
 
-      // 4. Unordered List (- / * / •) dirender sebagai <ul> rapi tanpa dash mentah
+      // 6. Unordered List
       const ulMatch = rawLine.match(/^(\s*)(?:[-*•])\s+(.*)$/);
       if (ulMatch) {
         const items = [];
         while (i < lines.length) {
           const m = lines[i].match(/^(\s*)(?:[-*•])\s+(.*)$/);
           if (!m) break;
-          items.push({
-            nested: m[1].length >= 2,
-            content: m[2]
-          });
+          items.push({ nested: m[1].length >= 2, content: m[2] });
           i++;
         }
         result.push({ type: 'ul', items });
         continue;
       }
 
-      // 5. Ordered List (1. / 1))
+      // 7. Ordered List
       const olMatch = rawLine.match(/^(\s*)\d+[.)]\s+(.*)$/);
       if (olMatch) {
         const items = [];
         while (i < lines.length) {
           const m = lines[i].match(/^(\s*)\d+[.)]\s+(.*)$/);
           if (!m) break;
-          items.push({
-            nested: m[1].length >= 2,
-            content: m[2]
-          });
+          items.push({ nested: m[1].length >= 2, content: m[2] });
           i++;
         }
         result.push({ type: 'ol', items });
         continue;
       }
 
-      // 6. Paragraf biasa (gabungkan baris yang masih satu paragraf)
+      // 8. Paragraf biasa
       const paraLines = [trimmed];
       i++;
       while (i < lines.length) {
         const nextTrim = lines[i].trim();
         if (
           !nextTrim ||
+          nextTrim.startsWith('```') ||
+          /^>\s?/.test(nextTrim) ||
           /^#{1,6}\s+/.test(nextTrim) ||
           /^(-{3,}|\*{3,}|_{3,})$/.test(nextTrim) ||
           /^\s*(?:[-*•]|\d+[.)])\s+/.test(lines[i]) ||
@@ -206,8 +247,22 @@ export default function ChatMarkdown(props) {
     <div class="chat-md-root">
       <For each={blocks()}>
         {(block) => {
-          if (block.type === 'hr') {
-            return <hr class="chat-md-hr" />;
+          if (block.type === 'hr') return <hr class="chat-md-hr" />;
+
+          if (block.type === 'codeblock') {
+            return (
+              <pre class="chat-md-pre">
+                <code>{block.content}</code>
+              </pre>
+            );
+          }
+
+          if (block.type === 'blockquote') {
+            return (
+              <blockquote class="chat-md-quote">
+                {renderInline(block.content, props.isStreaming)}
+              </blockquote>
+            );
           }
 
           if (block.type === 'heading') {

@@ -52,7 +52,7 @@ export const normalizeWaNumber = (rawPhone = '') => {
 export const formatWaDisplay = (rawPhone = '') => {
   const norm = normalizeWaNumber(rawPhone);
   if (!norm) return DEFAULT_OFFICE_WA.phoneDisplay;
-  // Format +62 8xx xxxx xxxx
+  if (!norm.startsWith('62')) return `+${norm}`;
   const rest = norm.slice(2);
   const p1 = rest.slice(0, 3);
   const p2 = rest.slice(3, 7);

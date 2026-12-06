@@ -6,10 +6,13 @@ using System.Text.RegularExpressions;
 using Katalog.Api.Data;
 using Katalog.Api.Models;
 using Katalog.Api.Services;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
+using Pgvector;
+using Pgvector.EntityFrameworkCore;
 
 namespace Katalog.Api.Controllers;
 
@@ -35,8 +38,8 @@ public class KnowledgeDocDto
     public string Category { get; set; } = "SOP / Umum";
     public string FileName { get; set; } = string.Empty;
     public string Content { get; set; } = string.Empty;
-    public string CreatedAt { get; set; } = DateTime.Now.ToString("dd MMM yyyy, HH:mm");
-    public float[]? Embedding { get; set; }
+    public string CreatedAt { get; set; } = string.Empty;
+    public bool HasVector { get; set; }
 }
 
 [ApiController]
@@ -50,18 +53,17 @@ public class ChatController : ControllerBase
 
     private static long _totalSessionsCreated = 0;
     private static long _totalMessagesProcessed = 0;
+    private static readonly object _sessionCacheLock = new();
 
     private static readonly JsonSerializerOptions SseJsonOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase
     };
 
-    // Cache daftar Project & Unit (tanpa foto/video) di RAM agar pengambilan konteks instan
     private static List<Project>? _cachedProjects;
     private static DateTime _projectsCacheExpiry = DateTime.MinValue;
     private static readonly SemaphoreSlim _projectCacheLock = new(1, 1);
 
-    // Cache Knowledge Base dari PostgreSQL di RAM selama 60 detik
     private static List<KnowledgeDocDto>? _cachedKbDocs;
     private static DateTime _kbCacheExpiry = DateTime.MinValue;
     private static readonly SemaphoreSlim _kbCacheLock = new(1, 1);
@@ -81,22 +83,29 @@ public class ChatController : ControllerBase
     public static void InvalidateProjectCache() => _projectsCacheExpiry = DateTime.MinValue;
     private static void InvalidateKbCache() => _kbCacheExpiry = DateTime.MinValue;
 
+    private static DateTime NowWib() => DateTime.UtcNow.AddHours(7);
     private static string SessionCacheKey(Guid sessionId) => $"chat_session:{sessionId:N}";
+
+    private static string ToPgVectorLiteral(float[] vector) =>
+        "[" + string.Join(",", vector.Select(v => v.ToString("G9", CultureInfo.InvariantCulture))) + "]";
 
     private List<ChatHistoryItemDto> GetOrCreateSessionHistory(Guid sessionId)
     {
         var key = SessionCacheKey(sessionId);
-        if (_cache.TryGetValue(key, out List<ChatHistoryItemDto>? existing) && existing != null)
-            return existing;
-
-        var created = new List<ChatHistoryItemDto>();
-        _cache.Set(key, created, new MemoryCacheEntryOptions
+        lock (_sessionCacheLock)
         {
-            SlidingExpiration = TimeSpan.FromHours(2),
-            AbsoluteExpirationRelativeToNow = TimeSpan.FromHours(6)
-        });
-        Interlocked.Increment(ref _totalSessionsCreated);
-        return created;
+            if (_cache.TryGetValue(key, out List<ChatHistoryItemDto>? existing) && existing != null)
+                return existing;
+
+            var created = new List<ChatHistoryItemDto>();
+            _cache.Set(key, created, new MemoryCacheEntryOptions
+            {
+                SlidingExpiration = TimeSpan.FromHours(2),
+                AbsoluteExpirationRelativeToNow = TimeSpan.FromHours(6)
+            });
+            Interlocked.Increment(ref _totalSessionsCreated);
+            return created;
+        }
     }
 
     private static void AppendMessageBounded(List<ChatHistoryItemDto> history, ChatHistoryItemDto item)
@@ -104,9 +113,7 @@ public class ChatController : ControllerBase
         history.Add(item);
         const int maxMessagesPerSession = 24;
         if (history.Count > maxMessagesPerSession)
-        {
             history.RemoveRange(0, history.Count - maxMessagesPerSession);
-        }
         Interlocked.Increment(ref _totalMessagesProcessed);
     }
 
@@ -137,9 +144,10 @@ public class ChatController : ControllerBase
                     Id = p.Id,
                     Name = p.Name,
                     Location = p.Location,
+                    Electricity = p.Electricity,
                     Description = p.Description,
                     CreatedAt = p.CreatedAt,
-                    Properties = p.Properties.Select(u => new Property
+                    Properties = p.Properties.OrderBy(u => u.CreatedAt).Select(u => new Property
                     {
                         Id = u.Id,
                         ProjectId = u.ProjectId,
@@ -188,7 +196,10 @@ public class ChatController : ControllerBase
             if (conn.State != ConnectionState.Open) await conn.OpenAsync();
 
             using var cmd = conn.CreateCommand();
-            cmd.CommandText = @"SELECT ""Id"", ""Title"", ""Category"", ""FileName"", ""Content"", ""CreatedAt"" FROM ""KnowledgeDocuments"" ORDER BY ""Id"" DESC;";
+            cmd.CommandText = @"
+                SELECT ""Id"", ""Title"", ""Category"", ""FileName"", ""Content"", ""CreatedAt"", (""Embedding"" IS NOT NULL) AS HasVec
+                FROM ""KnowledgeDocuments""
+                ORDER BY ""Id"" DESC;";
             using var reader = await cmd.ExecuteReaderAsync();
             while (await reader.ReadAsync())
             {
@@ -199,7 +210,8 @@ public class ChatController : ControllerBase
                     Category = reader.IsDBNull(2) ? "SOP / Umum" : reader.GetString(2),
                     FileName = reader.IsDBNull(3) ? "" : reader.GetString(3),
                     Content = reader.IsDBNull(4) ? "" : reader.GetString(4),
-                    CreatedAt = reader.IsDBNull(5) ? "" : reader.GetString(5)
+                    CreatedAt = reader.IsDBNull(5) ? "" : reader.GetString(5),
+                    HasVector = !reader.IsDBNull(6) && reader.GetBoolean(6)
                 });
             }
 
@@ -221,11 +233,9 @@ public class ChatController : ControllerBase
     private static decimal NormalizeUnitPrice(decimal rawPrice)
     {
         if (rawPrice <= 0) return 0;
-        if (rawPrice < 100m)
-            return rawPrice <= 25m ? rawPrice * 100_000_000m : rawPrice * 10_000_000m;
-        if (rawPrice < 100_000m)
-            return rawPrice * 1_000_000m;
-        return rawPrice;
+        if (rawPrice < 50m) return rawPrice * 1_000_000_000m;       // Misal 1.5 -> Rp 1,5 Miliar
+        if (rawPrice < 100_000m) return rawPrice * 1_000_000m;      // Misal 900 -> Rp 900 Juta
+        return rawPrice;                                             // Rupiah penuh (normal)
     }
 
     private static string FormatThreeMainDigits(decimal val)
@@ -275,117 +285,112 @@ public class ChatController : ControllerBase
         return parts.Any() ? string.Join(", ", parts) : rawLocation.Trim();
     }
 
-    [HttpGet("{sessionId:guid}")]
-    public IActionResult GetSessionHistory(Guid sessionId)
+    /// <summary>
+    /// Tahap 4 RAG (Semantic Retrieval): mengubah pertanyaan menjadi vektor 1536 dimensi lalu
+    /// menjalankan pencarian Cosine Distance di pgvector (indeks HNSW) untuk Unit & Knowledge Base.
+    /// </summary>
+    private async Task<(List<string> UnitChunks, List<KnowledgeDocDto> MatchedKbDocs, bool UsedVectorSearch)>
+        RetrieveHybridContextAsync(string userQuery, List<KnowledgeDocDto> fallbackKbDocs)
     {
-        if (_cache.TryGetValue(SessionCacheKey(sessionId), out List<ChatHistoryItemDto>? history) && history != null)
+        var unitChunks = new List<string>();
+        var matchedKbDocs = new List<KnowledgeDocDto>();
+        bool usedVectorSearch = false;
+
+        try
         {
-            lock (history)
+            var queryEmbedding = await _embeddingService.GenerateEmbeddingAsync(userQuery);
+            if (queryEmbedding.Length == 1536)
             {
-                return Ok(new { sessionId, messages = history.ToList() });
+                var queryVector = new Vector(queryEmbedding);
+
+                // 1. Semantic Search via pgvector (CosineDistance + HNSW) pada DocumentChunks
+                unitChunks = await _context.DocumentChunks
+                    .AsNoTracking()
+                    .Where(c => c.Embedding != null)
+                    .OrderBy(c => c.Embedding!.CosineDistance(queryVector))
+                    .Take(6)
+                    .Select(c => c.Content)
+                    .ToListAsync();
+
+                // 2. Semantic Search via pgvector (<=> Cosine Distance + HNSW) pada KnowledgeDocuments
+                var conn = _context.Database.GetDbConnection();
+                if (conn.State != ConnectionState.Open) await conn.OpenAsync();
+
+                using var kbCmd = conn.CreateCommand();
+                kbCmd.CommandText = @"
+                    SELECT ""Id"", ""Title"", ""Category"", ""FileName"", ""Content"", ""CreatedAt""
+                    FROM ""KnowledgeDocuments""
+                    WHERE ""Embedding"" IS NOT NULL
+                    ORDER BY ""Embedding"" <=> CAST(@vec AS vector)
+                    LIMIT 4;";
+                AddDbParam(kbCmd, "@vec", ToPgVectorLiteral(queryEmbedding));
+
+                using var reader = await kbCmd.ExecuteReaderAsync();
+                while (await reader.ReadAsync())
+                {
+                    var content = reader.IsDBNull(4) ? "" : reader.GetString(4);
+                    if (string.IsNullOrWhiteSpace(content) ||
+                        content.TrimStart().StartsWith("[Lampiran File:", StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    matchedKbDocs.Add(new KnowledgeDocDto
+                    {
+                        Id = reader.GetString(0),
+                        Title = reader.GetString(1),
+                        Category = reader.IsDBNull(2) ? "SOP / Umum" : reader.GetString(2),
+                        FileName = reader.IsDBNull(3) ? "" : reader.GetString(3),
+                        Content = content,
+                        CreatedAt = reader.IsDBNull(5) ? "" : reader.GetString(5),
+                        HasVector = true
+                    });
+                }
+
+                usedVectorSearch = unitChunks.Count > 0 || matchedKbDocs.Count > 0;
             }
         }
-
-        return Ok(new { sessionId, messages = new List<ChatHistoryItemDto>() });
-    }
-
-    [HttpDelete("{sessionId:guid}")]
-    public IActionResult ClearSessionHistory(Guid sessionId)
-    {
-        _cache.Remove(SessionCacheKey(sessionId));
-        return Ok(new { sessionId, cleared = true });
-    }
-
-    [HttpGet("stats")]
-    public IActionResult GetChatStats()
-    {
-        return Ok(new
+        catch (Exception ex)
         {
-            totalSessions = Interlocked.Read(ref _totalSessionsCreated),
-            totalMessages = Interlocked.Read(ref _totalMessagesProcessed)
-        });
-    }
+            _logger.LogWarning("Vector retrieval pgvector fallback ke indeks katalog: {Msg}", ex.Message);
+        }
 
-    [HttpGet("knowledge")]
-    public async Task<IActionResult> GetKnowledgeBase()
-    {
-        var docs = (await LoadKnowledgeDocsAsync())
-            .Select(d => new { d.Id, d.Title, d.Category, d.FileName, d.Content, d.CreatedAt, hasVector = true })
-            .ToList();
-        return Ok(docs);
-    }
-
-    [HttpPost("knowledge")]
-    public async Task<IActionResult> AddKnowledgeDoc([FromBody] KnowledgeDocDto dto)
-    {
-        if (string.IsNullOrWhiteSpace(dto.Title) || string.IsNullOrWhiteSpace(dto.Content))
-            return BadRequest(new { message = "Judul dan isi dokumen wajib diisi." });
-
-        var newDoc = new KnowledgeDocDto
+        if (matchedKbDocs.Count == 0 && fallbackKbDocs.Count > 0)
         {
-            Id = $"kb-{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}",
-            Title = dto.Title.Trim(),
-            Category = string.IsNullOrWhiteSpace(dto.Category) ? "Dokumen Perusahaan" : dto.Category.Trim(),
-            FileName = dto.FileName ?? "",
-            Content = dto.Content.Trim(),
-            CreatedAt = DateTime.Now.ToString("dd MMM yyyy, HH:mm")
-        };
+            matchedKbDocs = fallbackKbDocs.Take(4).ToList();
+        }
 
-        var conn = _context.Database.GetDbConnection();
-        if (conn.State != ConnectionState.Open) await conn.OpenAsync();
-
-        using var cmd = conn.CreateCommand();
-        cmd.CommandText = @"
-            INSERT INTO ""KnowledgeDocuments"" (""Id"", ""Title"", ""Category"", ""FileName"", ""Content"", ""CreatedAt"")
-            VALUES (@id, @title, @cat, @file, @content, @createdAt);";
-        AddDbParam(cmd, "@id", newDoc.Id);
-        AddDbParam(cmd, "@title", newDoc.Title);
-        AddDbParam(cmd, "@cat", newDoc.Category);
-        AddDbParam(cmd, "@file", newDoc.FileName);
-        AddDbParam(cmd, "@content", newDoc.Content);
-        AddDbParam(cmd, "@createdAt", newDoc.CreatedAt);
-        await cmd.ExecuteNonQueryAsync();
-
-        InvalidateKbCache();
-        return Ok(new { newDoc.Id, newDoc.Title, newDoc.Category, newDoc.FileName, newDoc.Content, newDoc.CreatedAt, hasVector = true });
+        return (unitChunks, matchedKbDocs, usedVectorSearch);
     }
 
-    [HttpDelete("knowledge/{id}")]
-    public async Task<IActionResult> DeleteKnowledgeDoc(string id)
+    private string BuildSystemPrompt(
+        List<Project> projects,
+        List<string> vectorRetrievedChunks,
+        List<KnowledgeDocDto> relevantKbDocs)
     {
-        var conn = _context.Database.GetDbConnection();
-        if (conn.State != ConnectionState.Open) await conn.OpenAsync();
-
-        using var cmd = conn.CreateCommand();
-        cmd.CommandText = @"DELETE FROM ""KnowledgeDocuments"" WHERE ""Id"" = @id;";
-        AddDbParam(cmd, "@id", id);
-        await cmd.ExecuteNonQueryAsync();
-
-        InvalidateKbCache();
-        return Ok(new { deleted = true, id });
-    }
-
-    private string BuildSystemPrompt(List<Project> projects, List<KnowledgeDocDto> validKbDocs)
-    {
-        var catalogSectionLines = new List<string>();
+        // Indeks katalog ringkas agar pertanyaan agregat ("semua cluster", "paling murah") tetap 100% akurat
+        var catalogIndexLines = new List<string>();
         foreach (var p in projects)
         {
             var cleanLoc = FormatKecamatanLocation(p.Location);
             var projRange = GetProjectPriceRangeText(p);
-            catalogSectionLines.Add($"Cluster: {p.Name} | Lokasi: {cleanLoc} | Harga: {projRange} | Info: {p.Description}");
+            catalogIndexLines.Add($"Cluster: {p.Name} | Lokasi: {cleanLoc} | Listrik: {p.Electricity} VA | Harga: {projRange}");
             foreach (var u in p.Properties)
             {
-                catalogSectionLines.Add(
+                catalogIndexLines.Add(
                     $"  - Unit {u.Title}: {FormatCompactRupiah(u.Price)} (Rp {NormalizeUnitPrice(u.Price):N0}), " +
-                    $"LT {u.LandArea}m², LB {u.BuildArea}m², {u.Beds} KT, {u.Baths} KM, Status: {u.Status}. {u.Description}");
+                    $"LT {u.LandArea}m², LB {u.BuildArea}m², {u.Beds} KT, {u.Baths} KM, Status: {u.Status}");
             }
         }
 
-        const int maxKbCharsTotal = 2800;
+        var vectorSection = vectorRetrievedChunks.Count > 0
+            ? "\n\n=== DETAIL UNIT PALING RELEVAN (HASIL SEMANTIC SEARCH PGVECTOR) ===\n" +
+              string.Join("\n", vectorRetrievedChunks.Select((c, i) => $"[{i + 1}] {c}"))
+            : "";
+
+        const int maxKbCharsTotal = 3600;
         var currentKbChars = 0;
         var kbSectionLines = new List<string>();
 
-        foreach (var doc in validKbDocs.Take(3))
+        foreach (var doc in relevantKbDocs)
         {
             var remaining = maxKbCharsTotal - currentKbChars;
             if (remaining <= 200) break;
@@ -399,14 +404,15 @@ public class ChatController : ControllerBase
         }
 
         var fullRagContext =
-            "=== KATALOG JAKHOME ===\n" +
-            (catalogSectionLines.Any() ? string.Join("\n", catalogSectionLines) : "Belum ada unit di katalog.") +
-            (kbSectionLines.Any() ? "\n\n=== KNOWLEDGE BASE RESMI ===\n" + string.Join("\n\n", kbSectionLines) : "");
+            "=== INDEKS KATALOG JAKHOME ===\n" +
+            (catalogIndexLines.Any() ? string.Join("\n", catalogIndexLines) : "Belum ada unit di katalog.") +
+            vectorSection +
+            (kbSectionLines.Any() ? "\n\n=== KNOWLEDGE BASE RESMI (RELEVAN) ===\n" + string.Join("\n\n", kbSectionLines) : "");
 
-        var todayText = DateTime.Now.ToString("dd MMMM yyyy", new CultureInfo("id-ID"));
+        var todayText = NowWib().ToString("dd MMMM yyyy", new CultureInfo("id-ID"));
 
         return $@"Kamu adalah JakHome AI, konsultan properti virtual resmi dari JakUrban.
-Tanggal hari ini: {todayText}.
+Tanggal hari ini (WIB): {todayText}.
 
 Cara Berkomunikasi:
 - Balas mengikuti bahasa pesan terakhir user (Bahasa Indonesia, Bahasa Inggris, atau bahasa lain yang digunakan user) secara natural, santai, ramah, dan tidak kaku.
@@ -433,6 +439,194 @@ Aturan Format Tampilan (Wajib Dipatuhi):
 {fullRagContext}";
     }
 
+    private sealed record PreparedChatContext(
+        Guid SessionId,
+        List<ChatHistoryItemDto> History,
+        List<ChatTurnDto> PreviousTurns,
+        List<Project> Projects,
+        List<KnowledgeDocDto> RelevantKbDocs,
+        string SystemPrompt,
+        bool UsedVectorSearch,
+        int RetrievedVectorChunks);
+
+    private async Task<PreparedChatContext> PrepareChatContextAsync(ChatRequestDto request)
+    {
+        var sessionId = request.SessionId == null || request.SessionId == Guid.Empty
+            ? Guid.NewGuid()
+            : request.SessionId.Value;
+
+        var history = GetOrCreateSessionHistory(sessionId);
+        List<ChatTurnDto> previousTurns;
+
+        lock (history)
+        {
+            previousTurns = history.Select(h => new ChatTurnDto
+            {
+                Role = h.Sender == "user" ? "user" : "assistant",
+                Content = h.Text
+            }).ToList();
+
+            AppendMessageBounded(history, new ChatHistoryItemDto
+            {
+                Id = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                Sender = "user",
+                Text = request.Message.Trim(),
+                Timestamp = DateTime.UtcNow
+            });
+        }
+
+        var projects = await GetProjectsFastAsync();
+        var validKbDocs = (await LoadKnowledgeDocsAsync())
+            .Where(d => !string.IsNullOrWhiteSpace(d.Content) &&
+                        !d.Content.TrimStart().StartsWith("[Lampiran File:", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        var (unitChunks, matchedKbDocs, usedVectorSearch) =
+            await RetrieveHybridContextAsync(request.Message, validKbDocs);
+
+        var systemPrompt = BuildSystemPrompt(projects, unitChunks, matchedKbDocs);
+
+        return new PreparedChatContext(
+            sessionId,
+            history,
+            previousTurns,
+            projects,
+            matchedKbDocs,
+            systemPrompt,
+            usedVectorSearch,
+            unitChunks.Count + matchedKbDocs.Count(d => d.HasVector));
+    }
+
+    [HttpGet("{sessionId:guid}")]
+    public IActionResult GetSessionHistory(Guid sessionId)
+    {
+        if (_cache.TryGetValue(SessionCacheKey(sessionId), out List<ChatHistoryItemDto>? history) && history != null)
+        {
+            lock (history)
+            {
+                return Ok(new { sessionId, messages = history.ToList() });
+            }
+        }
+
+        return Ok(new { sessionId, messages = new List<ChatHistoryItemDto>() });
+    }
+
+    [HttpDelete("{sessionId:guid}")]
+    public IActionResult ClearSessionHistory(Guid sessionId)
+    {
+        _cache.Remove(SessionCacheKey(sessionId));
+        return Ok(new { sessionId, cleared = true });
+    }
+
+    [HttpGet("stats")]
+    [Authorize(Policy = "AdminOrSuperAdmin")]
+    public IActionResult GetChatStats()
+    {
+        return Ok(new
+        {
+            totalSessions = Interlocked.Read(ref _totalSessionsCreated),
+            totalMessages = Interlocked.Read(ref _totalMessagesProcessed)
+        });
+    }
+
+    [HttpGet("knowledge")]
+    [Authorize(Policy = "SuperAdminOnly")]
+    public async Task<IActionResult> GetKnowledgeBase()
+    {
+        var docs = (await LoadKnowledgeDocsAsync())
+            .Select(d => new { d.Id, d.Title, d.Category, d.FileName, d.Content, d.CreatedAt, hasVector = d.HasVector })
+            .ToList();
+        return Ok(docs);
+    }
+
+    [HttpPost("knowledge")]
+    [Authorize(Policy = "SuperAdminOnly")]
+    public async Task<IActionResult> AddKnowledgeDoc([FromBody] KnowledgeDocDto dto)
+    {
+        if (string.IsNullOrWhiteSpace(dto.Title) || string.IsNullOrWhiteSpace(dto.Content))
+            return BadRequest(new { message = "Judul dan isi dokumen wajib diisi." });
+
+        var newDoc = new KnowledgeDocDto
+        {
+            Id = $"kb-{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}",
+            Title = dto.Title.Trim(),
+            Category = string.IsNullOrWhiteSpace(dto.Category) ? "Dokumen Perusahaan" : dto.Category.Trim(),
+            FileName = dto.FileName ?? "",
+            Content = dto.Content.Trim(),
+            CreatedAt = NowWib().ToString("dd MMM yyyy, HH:mm", new CultureInfo("id-ID"))
+        };
+
+        // Bangun vektor embedding 1536 dimensi nyata untuk pgvector
+        var textToEmbed = $"{newDoc.Title} ({newDoc.Category})\n{(newDoc.Content.Length > 3000 ? newDoc.Content[..3000] : newDoc.Content)}";
+        var embedding = await _embeddingService.GenerateEmbeddingAsync(textToEmbed);
+        var hasVector = embedding.Length == 1536;
+
+        var conn = _context.Database.GetDbConnection();
+        if (conn.State != ConnectionState.Open) await conn.OpenAsync();
+
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = hasVector
+            ? @"INSERT INTO ""KnowledgeDocuments"" (""Id"", ""Title"", ""Category"", ""FileName"", ""Content"", ""CreatedAt"", ""Embedding"")
+                VALUES (@id, @title, @cat, @file, @content, @createdAt, CAST(@vec AS vector));"
+            : @"INSERT INTO ""KnowledgeDocuments"" (""Id"", ""Title"", ""Category"", ""FileName"", ""Content"", ""CreatedAt"")
+                VALUES (@id, @title, @cat, @file, @content, @createdAt);";
+        AddDbParam(cmd, "@id", newDoc.Id);
+        AddDbParam(cmd, "@title", newDoc.Title);
+        AddDbParam(cmd, "@cat", newDoc.Category);
+        AddDbParam(cmd, "@file", newDoc.FileName);
+        AddDbParam(cmd, "@content", newDoc.Content);
+        AddDbParam(cmd, "@createdAt", newDoc.CreatedAt);
+        if (hasVector) AddDbParam(cmd, "@vec", ToPgVectorLiteral(embedding));
+        await cmd.ExecuteNonQueryAsync();
+
+        InvalidateKbCache();
+        return Ok(new { newDoc.Id, newDoc.Title, newDoc.Category, newDoc.FileName, newDoc.Content, newDoc.CreatedAt, hasVector });
+    }
+
+    [HttpPost("knowledge/reindex")]
+    [Authorize(Policy = "SuperAdminOnly")]
+    public async Task<IActionResult> ReindexKnowledgeBase()
+    {
+        var docs = await LoadKnowledgeDocsAsync();
+        int embeddedCount = 0;
+
+        var conn = _context.Database.GetDbConnection();
+        if (conn.State != ConnectionState.Open) await conn.OpenAsync();
+
+        foreach (var doc in docs)
+        {
+            var textToEmbed = $"{doc.Title} ({doc.Category})\n{(doc.Content.Length > 3000 ? doc.Content[..3000] : doc.Content)}";
+            var embedding = await _embeddingService.GenerateEmbeddingAsync(textToEmbed);
+            if (embedding.Length != 1536) continue;
+
+            using var upd = conn.CreateCommand();
+            upd.CommandText = @"UPDATE ""KnowledgeDocuments"" SET ""Embedding"" = CAST(@vec AS vector) WHERE ""Id"" = @id;";
+            AddDbParam(upd, "@vec", ToPgVectorLiteral(embedding));
+            AddDbParam(upd, "@id", doc.Id);
+            await upd.ExecuteNonQueryAsync();
+            embeddedCount++;
+        }
+
+        InvalidateKbCache();
+        return Ok(new { totalDocs = docs.Count, embeddedDocs = embeddedCount });
+    }
+
+    [HttpDelete("knowledge/{id}")]
+    [Authorize(Policy = "SuperAdminOnly")]
+    public async Task<IActionResult> DeleteKnowledgeDoc(string id)
+    {
+        var conn = _context.Database.GetDbConnection();
+        if (conn.State != ConnectionState.Open) await conn.OpenAsync();
+
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = @"DELETE FROM ""KnowledgeDocuments"" WHERE ""Id"" = @id;";
+        AddDbParam(cmd, "@id", id);
+        await cmd.ExecuteNonQueryAsync();
+
+        InvalidateKbCache();
+        return Ok(new { deleted = true, id });
+    }
+
     private async Task WriteSseEventAsync(object payload, CancellationToken ct)
     {
         var json = JsonSerializer.Serialize(payload, SseJsonOptions);
@@ -455,46 +649,16 @@ Aturan Format Tampilan (Wajib Dipatuhi):
         Response.Headers.CacheControl = "no-cache";
         Response.Headers["X-Accel-Buffering"] = "no";
 
-        var sessionId = request.SessionId == null || request.SessionId == Guid.Empty
-            ? Guid.NewGuid()
-            : request.SessionId.Value;
-
-        var history = GetOrCreateSessionHistory(sessionId);
-        List<ChatTurnDto> previousTurns;
-
-        lock (history)
-        {
-            previousTurns = history.Select(h => new ChatTurnDto
-            {
-                Role = h.Sender == "user" ? "user" : "assistant",
-                Content = h.Text
-            }).ToList();
-
-            AppendMessageBounded(history, new ChatHistoryItemDto
-            {
-                Id = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
-                Sender = "user",
-                Text = request.Message.Trim(),
-                Timestamp = DateTime.UtcNow
-            });
-        }
-
-        var projects = await GetProjectsFastAsync();
-        var validKbDocs = (await LoadKnowledgeDocsAsync())
-            .Where(d => !string.IsNullOrWhiteSpace(d.Content) &&
-                        !d.Content.TrimStart().StartsWith("[Lampiran File:", StringComparison.OrdinalIgnoreCase))
-            .ToList();
-
-        var systemPrompt = BuildSystemPrompt(projects, validKbDocs);
+        var ctx = await PrepareChatContextAsync(request);
         var fullReplyBuilder = new StringBuilder();
         var isFromLlm = false;
 
         try
         {
             await foreach (var token in _embeddingService.StreamChatCompletionAsync(
-                systemPrompt,
+                ctx.SystemPrompt,
                 request.Message,
-                previousTurns,
+                ctx.PreviousTurns,
                 cancellationToken))
             {
                 isFromLlm = true;
@@ -504,17 +668,17 @@ Aturan Format Tampilan (Wajib Dipatuhi):
 
             if (!isFromLlm)
             {
-                var backupText = BuildNaturalBackupReply(request.Message, projects, validKbDocs);
+                var backupText = BuildNaturalBackupReply(ctx.Projects, ctx.RelevantKbDocs);
                 fullReplyBuilder.Append(backupText);
                 await WriteSseEventAsync(new { type = "token", text = backupText }, cancellationToken);
             }
 
             var finalReply = fullReplyBuilder.ToString().Trim();
-            var recommendedUnits = ExtractMentionedUnitCards(finalReply, projects);
+            var recommendedUnits = ExtractMentionedUnitCards(finalReply, ctx.Projects);
 
-            lock (history)
+            lock (ctx.History)
             {
-                AppendMessageBounded(history, new ChatHistoryItemDto
+                AppendMessageBounded(ctx.History, new ChatHistoryItemDto
                 {
                     Id = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + 1,
                     Sender = "bot",
@@ -527,9 +691,12 @@ Aturan Format Tampilan (Wajib Dipatuhi):
             await WriteSseEventAsync(new
             {
                 type = "done",
-                sessionId,
+                sessionId = ctx.SessionId,
                 recommendations = recommendedUnits,
-                ragMode = isFromLlm ? "llm-stream-rag" : "backup-conversational-engine"
+                ragMode = isFromLlm
+                    ? (ctx.UsedVectorSearch ? "pgvector-hybrid-stream" : "catalog-llm-stream")
+                    : "backup-conversational-engine",
+                retrievedVectorChunks = ctx.RetrievedVectorChunks
             }, cancellationToken);
         }
         catch (OperationCanceledException)
@@ -537,9 +704,9 @@ Aturan Format Tampilan (Wajib Dipatuhi):
             var partialReply = fullReplyBuilder.ToString().Trim();
             if (!string.IsNullOrWhiteSpace(partialReply))
             {
-                lock (history)
+                lock (ctx.History)
                 {
-                    AppendMessageBounded(history, new ChatHistoryItemDto
+                    AppendMessageBounded(ctx.History, new ChatHistoryItemDto
                     {
                         Id = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + 1,
                         Sender = "bot",
@@ -548,6 +715,26 @@ Aturan Format Tampilan (Wajib Dipatuhi):
                     });
                 }
             }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Stream SSE terputus di tengah jalan.");
+            if (fullReplyBuilder.Length == 0)
+            {
+                var backupText = BuildNaturalBackupReply(ctx.Projects, ctx.RelevantKbDocs);
+                fullReplyBuilder.Append(backupText);
+                await WriteSseEventAsync(new { type = "token", text = backupText }, CancellationToken.None);
+            }
+
+            var finalReply = fullReplyBuilder.ToString().Trim();
+            var recommendedUnits = ExtractMentionedUnitCards(finalReply, ctx.Projects);
+            await WriteSseEventAsync(new
+            {
+                type = "done",
+                sessionId = ctx.SessionId,
+                recommendations = recommendedUnits,
+                ragMode = "stream-recovered"
+            }, CancellationToken.None);
         }
     }
 
@@ -558,52 +745,22 @@ Aturan Format Tampilan (Wajib Dipatuhi):
         if (string.IsNullOrWhiteSpace(request.Message))
             return BadRequest(new { reply = "Pesan tidak boleh kosong." });
 
-        var sessionId = request.SessionId == null || request.SessionId == Guid.Empty
-            ? Guid.NewGuid()
-            : request.SessionId.Value;
-
-        var history = GetOrCreateSessionHistory(sessionId);
-        List<ChatTurnDto> previousTurns;
-
-        lock (history)
-        {
-            previousTurns = history.Select(h => new ChatTurnDto
-            {
-                Role = h.Sender == "user" ? "user" : "assistant",
-                Content = h.Text
-            }).ToList();
-
-            AppendMessageBounded(history, new ChatHistoryItemDto
-            {
-                Id = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
-                Sender = "user",
-                Text = request.Message.Trim(),
-                Timestamp = DateTime.UtcNow
-            });
-        }
-
-        var projects = await GetProjectsFastAsync();
-        var validKbDocs = (await LoadKnowledgeDocsAsync())
-            .Where(d => !string.IsNullOrWhiteSpace(d.Content) &&
-                        !d.Content.TrimStart().StartsWith("[Lampiran File:", StringComparison.OrdinalIgnoreCase))
-            .ToList();
-
-        var systemPrompt = BuildSystemPrompt(projects, validKbDocs);
+        var ctx = await PrepareChatContextAsync(request);
         var llmReply = await _embeddingService.GenerateChatCompletionAsync(
-            systemPrompt,
+            ctx.SystemPrompt,
             request.Message,
-            previousTurns);
+            ctx.PreviousTurns);
 
         var isFromLlm = !string.IsNullOrWhiteSpace(llmReply);
         var finalReply = isFromLlm
             ? llmReply!
-            : BuildNaturalBackupReply(request.Message, projects, validKbDocs);
+            : BuildNaturalBackupReply(ctx.Projects, ctx.RelevantKbDocs);
 
-        var recommendedUnits = ExtractMentionedUnitCards(finalReply, projects);
+        var recommendedUnits = ExtractMentionedUnitCards(finalReply, ctx.Projects);
 
-        lock (history)
+        lock (ctx.History)
         {
-            AppendMessageBounded(history, new ChatHistoryItemDto
+            AppendMessageBounded(ctx.History, new ChatHistoryItemDto
             {
                 Id = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + 1,
                 Sender = "bot",
@@ -615,12 +772,30 @@ Aturan Format Tampilan (Wajib Dipatuhi):
 
         return Ok(new
         {
-            sessionId,
+            sessionId = ctx.SessionId,
             reply = finalReply,
             recommendations = recommendedUnits,
-            historyCount = history.Count,
-            ragMode = isFromLlm ? "llm-rag" : "backup-conversational-engine"
+            historyCount = ctx.History.Count,
+            ragMode = isFromLlm
+                ? (ctx.UsedVectorSearch ? "pgvector-hybrid-rag" : "catalog-llm-rag")
+                : "backup-conversational-engine",
+            retrievedVectorChunks = ctx.RetrievedVectorChunks
         });
+    }
+
+    private static bool IsUnitTitleMentioned(string reply, string unitTitle, bool isShortCode)
+    {
+        var clean = (unitTitle ?? "").Trim();
+        if (string.IsNullOrWhiteSpace(clean)) return false;
+
+        // Untuk kode unit 1 huruf (misal "A", "D"), wajib diawali kata "Unit"/"Tipe" agar tidak cocok dengan "a" atau "you'd"
+        if (clean.Length == 1)
+            return Regex.IsMatch(reply, $@"\b(?:unit|tipe|kavling)\s+{Regex.Escape(clean)}(?![A-Za-z0-9'])", RegexOptions.IgnoreCase);
+
+        if (isShortCode)
+            return Regex.IsMatch(reply, $@"(?<![A-Za-z0-9']){Regex.Escape(clean)}(?![A-Za-z0-9'])", RegexOptions.IgnoreCase);
+
+        return Regex.IsMatch(reply, $@"(?<![A-Za-z0-9]){Regex.Escape(clean)}(?![A-Za-z0-9])", RegexOptions.IgnoreCase);
     }
 
     private static List<object> ExtractMentionedUnitCards(string llmReply, List<Project> projects)
@@ -634,6 +809,7 @@ Aturan Format Tampilan (Wajib Dipatuhi):
         {
             var cleanLoc = FormatKecamatanLocation(p.Location);
             var projRange = GetProjectPriceRangeText(p);
+
             var projWords = Regex.Matches(p.Name.ToLowerInvariant(), @"[a-z0-9]+")
                 .Select(m => m.Value)
                 .Where(w => w.Length > 2 && w != "cluster" && w != "project" && w != "residence")
@@ -641,31 +817,39 @@ Aturan Format Tampilan (Wajib Dipatuhi):
 
             bool projectMentioned = projWords.Any() && projWords.All(pw => replyLower.Contains(pw));
 
-            foreach (var u in p.Properties)
-            {
-                var unitTitleLower = u.Title.ToLowerInvariant().Trim();
-                bool unitMentioned = !string.IsNullOrWhiteSpace(unitTitleLower) &&
-                                     Regex.IsMatch(llmReply, $@"\b{Regex.Escape(unitTitleLower)}\b", RegexOptions.IgnoreCase);
-
-                if (unitMentioned || projectMentioned)
+            var specificallyMentionedUnits = p.Properties
+                .Where(u =>
                 {
-                    cards.Add(new
-                    {
-                        id = u.Id,
-                        projectId = p.Id,
-                        projectName = p.Name,
-                        projectPriceRange = projRange,
-                        location = cleanLoc,
-                        name = u.Title,
-                        rawPrice = NormalizeUnitPrice(u.Price),
-                        price = FormatCompactRupiah(u.Price),
-                        landArea = u.LandArea,
-                        buildArea = u.BuildArea,
-                        beds = u.Beds,
-                        baths = u.Baths,
-                        status = u.Status
-                    });
-                }
+                    var len = (u.Title ?? "").Trim().Length;
+                    bool isShortCode = len <= 3;
+                    // Kode unit pendek ("A", "D", "A1", "B2") hanya valid jika nama cluster induknya juga disebut
+                    if (isShortCode && !projectMentioned) return false;
+                    return IsUnitTitleMentioned(llmReply, u.Title, isShortCode);
+                })
+                .ToList();
+
+            var unitsToInclude = specificallyMentionedUnits.Count > 0
+                ? specificallyMentionedUnits
+                : (projectMentioned ? p.Properties : new List<Property>());
+
+            foreach (var u in unitsToInclude)
+            {
+                cards.Add(new
+                {
+                    id = u.Id,
+                    projectId = p.Id,
+                    projectName = p.Name,
+                    projectPriceRange = projRange,
+                    location = cleanLoc,
+                    name = u.Title,
+                    rawPrice = NormalizeUnitPrice(u.Price),
+                    price = FormatCompactRupiah(u.Price),
+                    landArea = u.LandArea,
+                    buildArea = u.BuildArea,
+                    beds = u.Beds,
+                    baths = u.Baths,
+                    status = u.Status
+                });
             }
         }
 
@@ -673,7 +857,6 @@ Aturan Format Tampilan (Wajib Dipatuhi):
     }
 
     private static string BuildNaturalBackupReply(
-        string userMessage,
         List<Project> projects,
         List<KnowledgeDocDto> validKbDocs)
     {

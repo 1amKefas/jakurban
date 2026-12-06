@@ -1,12 +1,12 @@
-import { createSignal, createEffect, createMemo, For, Show } from 'solid-js';
+import { createSignal, createEffect, createMemo, untrack, For, Show } from 'solid-js';
 import {
   DEFAULT_HOMEPAGE_CONFIG,
   mergeHomepageConfig,
   normalizeDriveImageUrl
 } from '../../constants/homepageDefault';
 import { apiService } from '../../services/api';
-
 import { isEn, L } from '../../utils/i18n';
+import { escapeCssUrl, sanitizeExternalUrl } from '../../services/api';
 
 const SUB_TABS = [
   { key: 'hero', idLabel: 'Hero & Billboard', enLabel: 'Hero & Billboard' },
@@ -24,12 +24,21 @@ export default function HomepageManager(props) {
   const [uploadingKey, setUploadingKey] = createSignal('');
   const [previewBillboardIdx, setPreviewBillboardIdx] = createSignal(0);
   const [activeSlideIdx, setActiveSlideIdx] = createSignal(0);
+  const [isDirty, setIsDirty] = createSignal(false);
 
   createEffect(() => {
-    setDraft(mergeHomepageConfig(props.homepageConfig));
+    const incoming = props.homepageConfig;
+    if (!untrack(isDirty)) {
+      setDraft(mergeHomepageConfig(incoming));
+    }
+  });
+
+  createEffect(() => {
+    props.onDirtyChange?.(isDirty());
   });
 
   const patchDraft = (updater) => {
+    setIsDirty(true);
     setDraft((prev) => {
       const next = structuredClone(prev);
       updater(next);
@@ -71,8 +80,20 @@ export default function HomepageManager(props) {
     }));
 
     try {
+      if (cleanData.popup.ctaAction === 'link' && cleanData.popup.ctaUrl?.trim()) {
+        const safeCta = sanitizeExternalUrl(cleanData.popup.ctaUrl);
+        if (!safeCta) {
+          setSaveError(L(
+            'URL tombol Pop-Up harus diawali http:// atau https://.',
+            'Pop-Up button URL must start with http:// or https://.'
+          ));
+          setIsSaving(false);
+          return;
+        }
+        cleanData.popup.ctaUrl = safeCta;
+      }
       await props.onSaveConfig?.(cleanData);
-
+      setIsDirty(false);
       const activeBillboardCount = cleanData.hero.billboards.filter((b) => b.imageUrl).length;
       props.addActivityLog?.({
         action: 'UPDATE',
@@ -108,6 +129,7 @@ export default function HomepageManager(props) {
     setDraft(structuredClone(DEFAULT_HOMEPAGE_CONFIG));
     setPreviewBillboardIdx(0);
     setActiveSlideIdx(0);
+    setIsDirty(true);
   };
 
   // --- Helper Hero Billboard ---
@@ -159,7 +181,7 @@ export default function HomepageManager(props) {
     patchDraft((d) => {
       d.carouselSlides.push({
         id: `slide-${Date.now()}`,
-        tag: `0${num} / HIGHLIGHT`,
+        tag: `${String(num).padStart(2, '0')} / HIGHLIGHT`,
         title: 'Judul Slide Baru',
         desc: 'Deskripsi singkat keunggulan atau pencapaian perusahaan.',
         stats: [
@@ -208,7 +230,7 @@ export default function HomepageManager(props) {
     patchDraft((d) => {
       d.showcase.cards.push({
         id: `card-${Date.now()}`,
-        tag: `0${num} / KEUNGGULAN`,
+        tag: `${String(num).padStart(2, '0')} / KEUNGGULAN`,
         stat: 'Highlight',
         title: 'Judul Kartu Baru',
         desc: 'Penjelasan singkat keunggulan proyek.'
@@ -239,7 +261,20 @@ export default function HomepageManager(props) {
           <button type="button" class="btn-ghost" onClick={handleResetDefault}>
             {L('Reset Default', 'Reset Default')}
           </button>
-          <button type="button" class="btn-ghost" onClick={() => props.setView?.('catalog')}>
+          <button
+            type="button"
+            class="btn-ghost"
+            onClick={() => {
+              if (isDirty()) {
+                const leave = confirm(L(
+                  'Ada perubahan Homepage yang belum disimpan. Keluar ke Pratinjau tanpa menyimpan?',
+                  'You have unsaved Homepage changes. Leave for Full Preview without saving?'
+                ));
+                if (!leave) return;
+              }
+              props.setView?.('catalog');
+            }}
+          >
             {L('Pratinjau Penuh', 'Full Preview')}
           </button>
           <button type="button" class="btn-primary" onClick={handleSaveAll} disabled={isSaving()}>
@@ -311,7 +346,7 @@ export default function HomepageManager(props) {
             class="cms-hero-preview-stage"
             style={{
               'background-image': previewBillboard()?.resolvedUrl
-                ? `url("${previewBillboard().resolvedUrl}")`
+                ? `url("${escapeCssUrl(previewBillboard().resolvedUrl)}")`
                 : 'none'
             }}
           >
@@ -461,8 +496,10 @@ export default function HomepageManager(props) {
                             onChange={(e) => {
                               const file = e.currentTarget.files?.[0];
                               e.currentTarget.value = '';
-                              handleUploadFileToTarget(file, `bb-${idx()}`, (d, url) => {
-                                d.hero.billboards[idx()].imageUrl = url;
+                              const targetBbId = bb.id;
+                              handleUploadFileToTarget(file, `bb-${targetBbId}`, (d, url) => {
+                                const found = d.hero.billboards.find((item) => item.id === targetBbId);
+                                if (found) found.imageUrl = url;
                               });
                             }}
                           />
@@ -830,7 +867,7 @@ export default function HomepageManager(props) {
                                     file,
                                     `slide-${activeSlideIdx()}-${pIdx()}`,
                                     (d, url) => {
-                                      d.carouselSlides[activeSlideIdx()].photos[pIdx()].url = url;
+                                      const foundSlide = d.carouselSlides.find((s) => s.id === targetSlideId); if (foundSlide?.photos[targetPhotoIdx]) foundSlide.photos[targetPhotoIdx].url = url;
                                     }
                                   );
                                 }}
@@ -987,4 +1024,5 @@ export default function HomepageManager(props) {
       </Show>
     </div>
   );
+  
 }

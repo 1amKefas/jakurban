@@ -13,6 +13,7 @@ public class OpenAiEmbeddingService : IEmbeddingService
     private readonly IConfiguration _configuration;
     private readonly ILogger<OpenAiEmbeddingService> _logger;
     private const int TargetVectorDimension = 1536;
+    private const int MaxEmbeddingCacheEntries = 500;
 
     private static readonly ConcurrentDictionary<string, float[]> _embeddingCache = new(StringComparer.OrdinalIgnoreCase);
     private static readonly ConcurrentDictionary<string, DateTime> _keyModelCooldowns = new(StringComparer.OrdinalIgnoreCase);
@@ -46,6 +47,17 @@ public class OpenAiEmbeddingService : IEmbeddingService
     private bool PreferCloudLlm() =>
         bool.TryParse(_configuration["CloudLlm:PreferOverOllama"], out var prefer) && prefer;
 
+    private static bool IsPlaceholderKey(string? key)
+    {
+        if (string.IsNullOrWhiteSpace(key)) return true;
+        var k = key.Trim();
+        return k.StartsWith("PASTE_", StringComparison.OrdinalIgnoreCase) ||
+               k.StartsWith("YOUR_", StringComparison.OrdinalIgnoreCase) ||
+               k.Contains("TEMPEL_KEY", StringComparison.OrdinalIgnoreCase) ||
+               k.Contains("CADANGAN", StringComparison.OrdinalIgnoreCase) ||
+               k.Contains("API_KEY", StringComparison.OrdinalIgnoreCase);
+    }
+
     private IEnumerable<string> ReadConfigList(string arraySectionKey, params string[] singleValueKeys)
     {
         var items = new List<string>();
@@ -64,10 +76,7 @@ public class OpenAiEmbeddingService : IEmbeddingService
 
     private List<string> GetValidGeminiApiKeys() =>
         ReadConfigList("Gemini:ApiKeys", "Gemini:ApiKey")
-            .Where(k => !k.StartsWith("PASTE_", StringComparison.OrdinalIgnoreCase) &&
-                        !k.StartsWith("YOUR_", StringComparison.OrdinalIgnoreCase) &&
-                        !k.Contains("CADANGAN", StringComparison.OrdinalIgnoreCase) &&
-                        !k.Contains("API_KEY", StringComparison.OrdinalIgnoreCase))
+            .Where(k => !IsPlaceholderKey(k))
             .Distinct(StringComparer.Ordinal)
             .ToList();
 
@@ -90,6 +99,23 @@ public class OpenAiEmbeddingService : IEmbeddingService
             _keyModelCooldowns.TryRemove(slotKey, out _);
         }
         return true;
+    }
+
+    private static bool TryGetCooldownRemaining(string apiKey, string modelName, out int remainingSeconds)
+    {
+        var slotKey = $"{apiKey}::{modelName}";
+        if (_keyModelCooldowns.TryGetValue(slotKey, out var until))
+        {
+            var diff = (int)Math.Ceiling((until - DateTime.UtcNow).TotalSeconds);
+            if (diff > 0)
+            {
+                remainingSeconds = diff;
+                return true;
+            }
+            _keyModelCooldowns.TryRemove(slotKey, out _);
+        }
+        remainingSeconds = 0;
+        return false;
     }
 
     private static void MarkSlotCooldown(string apiKey, string modelName, int seconds) =>
@@ -122,6 +148,88 @@ public class OpenAiEmbeddingService : IEmbeddingService
 
     private static string CleanLlmOutput(string raw) =>
         Regex.Replace(raw, @"<think>[\s\S]*?</think>", "", RegexOptions.IgnoreCase).Trim();
+
+    /// <summary>
+    /// Filter stateful untuk menghapus blok <think>...</think> dengan aman meski tag terpotong
+    /// di batas chunk SSE atau muncul bersamaan dengan teks jawaban dalam satu chunk.
+    /// </summary>
+    private sealed class ThinkTagStreamFilter
+    {
+        private const string OpenTag = "<think>";
+        private const string CloseTag = "</think>";
+        private string _pending = string.Empty;
+        private bool _insideThink = false;
+
+        public string Process(string incoming)
+        {
+            if (string.IsNullOrEmpty(incoming)) return string.Empty;
+            _pending += incoming;
+            var output = new StringBuilder();
+
+            while (_pending.Length > 0)
+            {
+                if (_insideThink)
+                {
+                    var closeIdx = _pending.IndexOf(CloseTag, StringComparison.OrdinalIgnoreCase);
+                    if (closeIdx >= 0)
+                    {
+                        _pending = _pending[(closeIdx + CloseTag.Length)..];
+                        _insideThink = false;
+                        continue;
+                    }
+
+                    // Sisakan maksimal 7 karakter terakhir jika tag </think> terpotong di ujung chunk
+                    if (_pending.Length > CloseTag.Length - 1)
+                        _pending = _pending[^(CloseTag.Length - 1)..];
+                    break;
+                }
+
+                var openIdx = _pending.IndexOf(OpenTag, StringComparison.OrdinalIgnoreCase);
+                if (openIdx >= 0)
+                {
+                    if (openIdx > 0) output.Append(_pending[..openIdx]);
+                    _pending = _pending[(openIdx + OpenTag.Length)..];
+                    _insideThink = true;
+                    continue;
+                }
+
+                // Tahan potensi awalan tag "<think>" yang terpotong di ujung chunk (misal "<th")
+                int partialPrefixLen = FindTrailingPartialTagLength(_pending, OpenTag);
+                int emitLen = _pending.Length - partialPrefixLen;
+                if (emitLen > 0)
+                {
+                    output.Append(_pending[..emitLen]);
+                    _pending = _pending[emitLen..];
+                }
+                break;
+            }
+
+            return output.ToString();
+        }
+
+        public string Flush()
+        {
+            if (_insideThink || string.IsNullOrEmpty(_pending))
+            {
+                _pending = string.Empty;
+                return string.Empty;
+            }
+            var rest = _pending;
+            _pending = string.Empty;
+            return rest;
+        }
+
+        private static int FindTrailingPartialTagLength(string text, string tag)
+        {
+            int maxCheck = Math.Min(text.Length, tag.Length - 1);
+            for (int len = maxCheck; len >= 1; len--)
+            {
+                if (text.EndsWith(tag[..len], StringComparison.OrdinalIgnoreCase))
+                    return len;
+            }
+            return 0;
+        }
+    }
 
     private async Task<string?> ResolveAvailableOllamaModelAsync(string baseUrl, string preferredModel, CancellationToken ct = default)
     {
@@ -284,7 +392,11 @@ public class OpenAiEmbeddingService : IEmbeddingService
                     var rawValues = valuesElem.EnumerateArray().Select(e => e.GetSingle()).ToArray();
                     var normalized = NormalizeAndFitDimension(rawValues);
                     if (normalized.Length == TargetVectorDimension)
+                    {
+                        if (_embeddingCache.Count >= MaxEmbeddingCacheEntries)
+                            _embeddingCache.Clear();
                         _embeddingCache[cleanText] = normalized;
+                    }
                     return normalized;
                 }
             }
@@ -294,10 +406,6 @@ public class OpenAiEmbeddingService : IEmbeddingService
         return Array.Empty<float>();
     }
 
-    /// <summary>
-    /// Streaming native token-per-token dari Google Gemini (SSE) dengan thinkingBudget = 0
-    /// dan Multi-Key / Multi-Model Auto-Failover agar performanya secepat Ollama.
-    /// </summary>
     private async IAsyncEnumerable<string> StreamGeminiAsync(
         string systemPrompt,
         string userMessage,
@@ -320,9 +428,9 @@ public class OpenAiEmbeddingService : IEmbeddingService
                 ["maxOutputTokens"] = 1024
             };
 
-            // Matikan internal thinking pada seri Gemini 2.5 / 3.x agar TTFT < 1 detik seperti Ollama
-            if (modelName.Contains("2.5", StringComparison.OrdinalIgnoreCase) ||
-                modelName.Contains("3.", StringComparison.OrdinalIgnoreCase))
+            if ((modelName.Contains("2.5", StringComparison.OrdinalIgnoreCase) ||
+                modelName.Contains("3.", StringComparison.OrdinalIgnoreCase)) &&
+                !modelName.Contains("lite", StringComparison.OrdinalIgnoreCase))
             {
                 genConfig["thinkingConfig"] = new { thinkingBudget = 0 };
             }
@@ -344,11 +452,10 @@ public class OpenAiEmbeddingService : IEmbeddingService
 
                 try
                 {
-                    // Batas 8 detik hanya untuk menunggu header awal agar failover cepat jika server sibuk
                     using var headerCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                    headerCts.CancelAfter(TimeSpan.FromSeconds(8));
+                    headerCts.CancelAfter(TimeSpan.FromSeconds(20));
 
-                    var req = new HttpRequestMessage(HttpMethod.Post, url)
+                    using var req = new HttpRequestMessage(HttpMethod.Post, url)
                     {
                         Content = new StringContent(payload, Encoding.UTF8, "application/json")
                     };
@@ -357,14 +464,15 @@ public class OpenAiEmbeddingService : IEmbeddingService
                     if (!response.IsSuccessStatusCode)
                     {
                         var statusCode = (int)response.StatusCode;
+                        var errBody = await response.Content.ReadAsStringAsync(cancellationToken);
                         _logger.LogWarning(
-                            "Gemini stream ({Model}, Key {Key}) merespons {Status}. Beralih ke fallback...",
-                            modelName, MaskKey(apiKey), response.StatusCode);
+                            "Gemini stream ({Model}, Key {Key}) merespons {Status}: {Err}. Beralih ke fallback...",
+                            modelName, MaskKey(apiKey), response.StatusCode, errBody);
 
                         MarkSlotCooldown(apiKey, modelName, statusCode switch
                         {
                             429 => 300,
-                            401 or 403 or 404 => 1800,
+                            400 or 401 or 403 or 404 => 1800,
                             _ => 45
                         });
 
@@ -410,7 +518,6 @@ public class OpenAiEmbeddingService : IEmbeddingService
                             {
                                 foreach (var part in partsArr.EnumerateArray())
                                 {
-                                    // Lewati token internal thought jika model tetap mengirimkannya
                                     if (part.TryGetProperty("thought", out var thoughtElem) &&
                                         thoughtElem.ValueKind == JsonValueKind.True)
                                     {
@@ -458,7 +565,7 @@ public class OpenAiEmbeddingService : IEmbeddingService
         }
     }
 
-   private sealed class CloudProviderEntry
+    private sealed class CloudProviderEntry
     {
         public string Name { get; set; } = "";
         public string BaseUrl { get; set; } = "";
@@ -470,22 +577,22 @@ public class OpenAiEmbeddingService : IEmbeddingService
     {
         var list = _configuration.GetSection("CloudProviders").Get<List<CloudProviderEntry>>() ?? new();
 
-        // Tetap dukung konfigurasi lama "CloudLlm" sebagai cadangan
         var legacyKey = _configuration["CloudLlm:ApiKey"]?.Trim();
-        if (!string.IsNullOrWhiteSpace(legacyKey))
+        if (!IsPlaceholderKey(legacyKey))
         {
             list.Add(new CloudProviderEntry
             {
                 Name = "CloudLlm-Legacy",
                 BaseUrl = _configuration["CloudLlm:BaseUrl"]?.Trim() ?? "https://openrouter.ai/api/v1",
-                ApiKey = legacyKey,
+                ApiKey = legacyKey!,
                 ChatModel = _configuration["CloudLlm:ChatModel"]?.Trim() ?? "openrouter/free"
             });
         }
 
+        // Otomatis lewati provider dengan API key placeholder ("sk-TEMPEL_KEY_...") agar tidak membuang latensi 401
         return list
             .Where(p => !string.IsNullOrWhiteSpace(p.BaseUrl) &&
-                        !string.IsNullOrWhiteSpace(p.ApiKey) &&
+                        !IsPlaceholderKey(p.ApiKey) &&
                         !string.IsNullOrWhiteSpace(p.ChatModel))
             .ToList();
     }
@@ -506,7 +613,11 @@ public class OpenAiEmbeddingService : IEmbeddingService
             var model = provider.ChatModel.Trim();
             var apiKey = provider.ApiKey.Trim();
 
-            if (!IsSlotAvailable(apiKey, $"{baseUrl}::{model}")) continue;
+            if (TryGetCooldownRemaining(apiKey, $"{baseUrl}::{model}", out var remainSec))
+            {
+                _logger.LogWarning("Melewati provider {Name} ({Model}) karena masih cooldown {Sec} detik lagi.", providerName, model, remainSec);
+                continue;
+            }
 
             var payloadDict = new Dictionary<string, object>
             {
@@ -515,11 +626,12 @@ public class OpenAiEmbeddingService : IEmbeddingService
                 ["stream"] = true,
                 ["temperature"] = 0.45,
                 ["top_p"] = 0.9,
-                ["max_tokens"] = 1024
+                ["max_tokens"] = 4096
             };
 
-            // Matikan mode thinking default agar TTFT < 1 detik di DeepSeek & Qwen Cloud
-            if (baseUrl.Contains("deepseek.com", StringComparison.OrdinalIgnoreCase))
+            if (baseUrl.Contains("openrouter.ai", StringComparison.OrdinalIgnoreCase))
+                payloadDict["reasoning"] = new { effort = "low", exclude = true };
+            else if (baseUrl.Contains("deepseek.com", StringComparison.OrdinalIgnoreCase))
                 payloadDict["thinking"] = new { type = "disabled" };
             else if (baseUrl.Contains("aliyuncs.com", StringComparison.OrdinalIgnoreCase))
                 payloadDict["enable_thinking"] = false;
@@ -530,9 +642,9 @@ public class OpenAiEmbeddingService : IEmbeddingService
             try
             {
                 using var headerCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                headerCts.CancelAfter(TimeSpan.FromSeconds(10));
+                headerCts.CancelAfter(TimeSpan.FromSeconds(20));
 
-                var req = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/chat/completions")
+                using var req = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/chat/completions")
                 {
                     Content = new StringContent(payload, Encoding.UTF8, "application/json")
                 };
@@ -553,9 +665,9 @@ public class OpenAiEmbeddingService : IEmbeddingService
 
                     MarkSlotCooldown(apiKey, $"{baseUrl}::{model}", code switch
                     {
-                        429 => 180,
+                        429 => 20,
                         401 or 402 or 403 or 404 => 1800,
-                        _ => 45
+                        _ => 10
                     });
 
                     response.Dispose();
@@ -572,8 +684,11 @@ public class OpenAiEmbeddingService : IEmbeddingService
                 continue;
             }
 
-            bool insideThinkBlock = false;
+            var thinkFilter = new ThinkTagStreamFilter();
             bool yieldedAny = false;
+            int reasoningChunks = 0;
+            string? finishReason = null;
+            string? streamError = null;
             try
             {
                 await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
@@ -592,27 +707,55 @@ public class OpenAiEmbeddingService : IEmbeddingService
                     try
                     {
                         using var doc = JsonDocument.Parse(data);
-                        if (doc.RootElement.TryGetProperty("choices", out var choices) &&
-                            choices.GetArrayLength() > 0 &&
-                            choices[0].TryGetProperty("delta", out var delta) &&
-                            delta.TryGetProperty("content", out var contentElem))
+                        if (doc.RootElement.TryGetProperty("error", out var errElem))
                         {
-                            chunk = contentElem.GetString();
+                            streamError = errElem.ToString();
+                            break;
+                        }
+
+                        if (doc.RootElement.TryGetProperty("choices", out var choices) &&
+                            choices.GetArrayLength() > 0)
+                        {
+                            var choice0 = choices[0];
+                            if (choice0.TryGetProperty("finish_reason", out var frElem) &&
+                                frElem.ValueKind == JsonValueKind.String)
+                            {
+                                finishReason = frElem.GetString();
+                            }
+
+                            if (choice0.TryGetProperty("delta", out var delta))
+                            {
+                                if (delta.TryGetProperty("content", out var contentElem) &&
+                                    contentElem.ValueKind == JsonValueKind.String)
+                                {
+                                    chunk = contentElem.GetString();
+                                }
+                                else if (delta.TryGetProperty("reasoning", out _) ||
+                                         delta.TryGetProperty("reasoning_content", out _))
+                                {
+                                    reasoningChunks++;
+                                }
+                            }
                         }
                     }
                     catch { continue; }
 
                     if (!string.IsNullOrEmpty(chunk))
                     {
-                        if (chunk.Contains("<think>", StringComparison.OrdinalIgnoreCase)) { insideThinkBlock = true; continue; }
-                        if (insideThinkBlock)
+                        var cleanChunk = thinkFilter.Process(chunk);
+                        if (!string.IsNullOrEmpty(cleanChunk))
                         {
-                            if (chunk.Contains("</think>", StringComparison.OrdinalIgnoreCase)) insideThinkBlock = false;
-                            continue;
+                            yieldedAny = true;
+                            yield return cleanChunk;
                         }
-                        yieldedAny = true;
-                        yield return chunk;
                     }
+                }
+
+                var tail = thinkFilter.Flush();
+                if (!string.IsNullOrEmpty(tail))
+                {
+                    yieldedAny = true;
+                    yield return tail;
                 }
             }
             finally
@@ -625,6 +768,10 @@ public class OpenAiEmbeddingService : IEmbeddingService
                 _logger.LogInformation("Streaming selesai via {Name} ({Model}).", providerName, model);
                 yield break;
             }
+
+            _logger.LogWarning(
+                "Provider {Name} ({Model}) merespons 200 OK tetapi 0 token konten (finish_reason={Reason}, reasoningChunks={RChunks}, error={Err}). Beralih ke fallback...",
+                providerName, model, finishReason ?? "none", reasoningChunks, streamError ?? "none");
         }
     }
 
@@ -668,12 +815,15 @@ public class OpenAiEmbeddingService : IEmbeddingService
         HttpResponseMessage? response = null;
         try
         {
-            var request = new HttpRequestMessage(HttpMethod.Post, $"{ollamaBaseUrl}/api/chat")
+            using var headerCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            headerCts.CancelAfter(TimeSpan.FromSeconds(30));
+
+            using var request = new HttpRequestMessage(HttpMethod.Post, $"{ollamaBaseUrl}/api/chat")
             {
                 Content = new StringContent(JsonSerializer.Serialize(payloadDict), Encoding.UTF8, "application/json")
             };
 
-            response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+            response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, headerCts.Token);
             if (!response.IsSuccessStatusCode)
             {
                 response.Dispose();
@@ -687,7 +837,7 @@ public class OpenAiEmbeddingService : IEmbeddingService
             yield break;
         }
 
-        bool insideThinkBlock = false;
+        var thinkFilter = new ThinkTagStreamFilter();
         try
         {
             await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
@@ -717,17 +867,17 @@ public class OpenAiEmbeddingService : IEmbeddingService
 
                 if (!string.IsNullOrEmpty(chunk))
                 {
-                    if (chunk.Contains("<think>", StringComparison.OrdinalIgnoreCase)) { insideThinkBlock = true; continue; }
-                    if (insideThinkBlock)
-                    {
-                        if (chunk.Contains("</think>", StringComparison.OrdinalIgnoreCase)) insideThinkBlock = false;
-                        continue;
-                    }
-                    yield return chunk;
+                    var cleanChunk = thinkFilter.Process(chunk);
+                    if (!string.IsNullOrEmpty(cleanChunk))
+                        yield return cleanChunk;
                 }
 
                 if (isDone) break;
             }
+
+            var tail = thinkFilter.Flush();
+            if (!string.IsNullOrEmpty(tail))
+                yield return tail;
         }
         finally
         {
@@ -744,9 +894,7 @@ public class OpenAiEmbeddingService : IEmbeddingService
         bool yieldedAny = false;
         bool triedGemini = false;
         bool triedCloud = false;
-        bool triedOllama = false;
 
-        // 1. Jika server produksi diarahkan langsung ke Gemini Streaming
         if (PreferGemini())
         {
             triedGemini = true;
@@ -758,7 +906,6 @@ public class OpenAiEmbeddingService : IEmbeddingService
             if (yieldedAny) yield break;
         }
 
-        // 2. Jika diarahkan ke CloudLlm (Groq/OpenRouter)
         if (PreferCloudLlm())
         {
             triedCloud = true;
@@ -768,10 +915,20 @@ public class OpenAiEmbeddingService : IEmbeddingService
                 yield return token;
             }
             if (yieldedAny) yield break;
+
+            // Jika CloudLlm gagal, langsung coba Gemini Cloud sebelum Ollama lokal yang lebih lambat
+            if (!triedGemini)
+            {
+                triedGemini = true;
+                await foreach (var token in StreamGeminiAsync(systemPrompt, userMessage, history, cancellationToken))
+                {
+                    yieldedAny = true;
+                    yield return token;
+                }
+                if (yieldedAny) yield break;
+            }
         }
 
-        // 3. Coba Ollama lokal (saat ngoding di laptop)
-        triedOllama = true;
         await foreach (var token in StreamOllamaAsync(systemPrompt, userMessage, history, cancellationToken))
         {
             yieldedAny = true;
@@ -779,7 +936,6 @@ public class OpenAiEmbeddingService : IEmbeddingService
         }
         if (yieldedAny) yield break;
 
-        // 4. Fallback ke Gemini Streaming jika belum dicoba
         if (!triedGemini)
         {
             await foreach (var token in StreamGeminiAsync(systemPrompt, userMessage, history, cancellationToken))
@@ -790,7 +946,6 @@ public class OpenAiEmbeddingService : IEmbeddingService
             if (yieldedAny) yield break;
         }
 
-        // 5. Fallback terakhir ke CloudLlm jika belum dicoba
         if (!triedCloud)
         {
             await foreach (var token in StreamCloudLlmAsync(systemPrompt, userMessage, history, cancellationToken))

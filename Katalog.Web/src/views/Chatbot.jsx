@@ -1,4 +1,4 @@
-import { createSignal, createEffect, onMount, For, Show } from 'solid-js';
+import { createSignal, createEffect, onMount, For, Show, onCleanup } from 'solid-js';
 import {
   apiService,
   getChatSessionId,
@@ -66,6 +66,14 @@ export function Chatbot(props) {
 
   let activeRequestId = 0;
   let activeAbortController = null;
+  
+  onCleanup(() => {
+    activeRequestId++;
+    if (activeAbortController) {
+      activeAbortController.abort();
+      activeAbortController = null;
+    }
+  });
 
   const stopTypingResponse = () => {
     activeRequestId++;
@@ -154,13 +162,17 @@ export function Chatbot(props) {
       ]);
     } catch (err) {
       if (err?.name === 'AbortError' || currentReqId !== activeRequestId) return;
-      console.warn('Streaming AI gagal, memakai respons fallback:', err.message);
+      console.warn('Streaming AI gagal:', err.message);
+      const errorReply =
+        err?.status === 429
+          ? err.message
+          : accumulated.trim() || getFallbackBotResponse(trimmed);
       setMessages((prev) => [
         ...prev,
         {
           id: Date.now() + 1,
           sender: 'bot',
-          text: accumulated.trim() || getFallbackBotResponse(trimmed)
+          text: errorReply
         }
       ]);
     } finally {
@@ -382,7 +394,7 @@ export function Chatbot(props) {
                               </div>
                               <strong class="rec-card-title">{rec.name}</strong>
                               <div class="rec-card-price">
-                                {formatCompactRupiah(rec.price)}
+                                {formatCompactRupiah(rec.rawPrice || rec.price)}
                               </div>
                               <div class="rec-card-specs">
                                 {isEn()

@@ -1,6 +1,6 @@
 import { createSignal, createMemo, createEffect, onMount, onCleanup, Show } from 'solid-js';
 import chatbotLogo from '../../assets/img/jakhome-ai.png';
-import { isEn } from '../../utils/i18n';
+import { L, isEn } from '../../utils/i18n';
 
 let cachedCutoutDataUrl = null;
 
@@ -191,15 +191,16 @@ export default function JakMascotTrigger(props) {
       setShowIdleBubble(true);
     }, 2500);
 
-    // Putar pesan sapaan + goyangan kecil tiap 8 detik
+    let waveResetTimer = null;
     const waveInterval = setInterval(() => {
       setIsWaving(true);
       setPromptIndex((prev) => prev + 1);
-      setTimeout(() => setIsWaving(false), 950);
+      waveResetTimer = setTimeout(() => setIsWaving(false), 950);
     }, 8000);
 
     onCleanup(() => {
       clearTimeout(initialTimer);
+      clearTimeout(waveResetTimer);
       clearInterval(waveInterval);
     });
   });
@@ -228,23 +229,21 @@ export default function JakMascotTrigger(props) {
   return (
     <div class="jak-mascot-dock chatbot-trigger">
       <Show when={isHovered() || (showIdleBubble() && !bubbleDismissed())}>
-        <div
-          class={`jak-speech-bubble ${isHovered() ? 'is-active' : ''}`}
-          role="button"
-          tabIndex={0}
-          onClick={() => props.onOpen?.()}
-        >
-          <span class="jak-bubble-dot" aria-hidden="true"></span>
-          <span class="jak-bubble-text">{activeBubbleText()}</span>
-          <Show when={!isHovered()}>
+        <div class={`jak-speech-bubble ${isHovered() ? 'is-active' : ''}`}>
+          <button
+            type="button"
+            class="jak-bubble-open"
+            onClick={() => props.onOpen?.()}
+          >
+            <span class="jak-bubble-dot" aria-hidden="true"></span>
+            <span class="jak-bubble-text">{activeBubbleText()}</span>
+          </button>
+          <Show when="{!isHovered()}">
             <button
               type="button"
               class="jak-bubble-close"
-              aria-label="Tutup pesan"
-              onClick={(e) => {
-                e.stopPropagation();
-                setBubbleDismissed(true);
-              }}
+              aria-label={L('Tutup pesan', 'Dismiss message')}
+              onClick={() => setBubbleDismissed(true)}
             >
               ×
             </button>
@@ -259,8 +258,8 @@ export default function JakMascotTrigger(props) {
         onMouseEnter={() => setIsHovered(true)}
         onMouseMove={handleMouseMove}
         onMouseLeave={handleMouseLeave}
-        aria-label="Buka JakHome AI"
-        title="Tanya JakHome AI"
+        aria-label={L('Buka JakHome AI', 'Open JakHome AI')}
+        title={L('Tanya JakHome AI', 'Ask JakHome AI')}
         style={{
           '--jak-rx': `${tilt().rx}deg`,
           '--jak-ry': `${tilt().ry}deg`

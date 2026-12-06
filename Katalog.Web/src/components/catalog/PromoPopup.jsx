@@ -1,6 +1,9 @@
 import { createSignal, createEffect, onCleanup, Show } from 'solid-js';
 import { Icons } from '../common/Icons';
 import { normalizeDriveImageUrl } from '../../constants/homepageDefault';
+import { sanitizeExternalUrl } from '../../services/api';
+import { tr } from '../../utils/autoTranslate';
+import { L } from '../../utils/i18n';
 
 const POPUP_SESSION_KEY = 'jakurban_promo_popup_seen';
 
@@ -35,13 +38,25 @@ export default function PromoPopup(props) {
     }
   };
 
+  createEffect(() => {
+    if (!visible()) return;
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') handleClose();
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    onCleanup(() => document.removeEventListener('keydown', handleKeyDown));
+  });
+
   const handleCta = () => {
     const cfg = props.config;
     handleClose();
     if (cfg?.ctaAction === 'chatbot') {
       props.onOpenChat?.();
     } else if (cfg?.ctaAction === 'link' && cfg?.ctaUrl) {
-      window.open(cfg.ctaUrl, '_blank', 'noopener,noreferrer');
+      const safeUrl = sanitizeExternalUrl(cfg.ctaUrl);
+      if (safeUrl) {
+        window.open(safeUrl, '_blank', 'noopener,noreferrer');
+      }
     }
   };
 
@@ -49,7 +64,12 @@ export default function PromoPopup(props) {
     <Show when={visible() && props.config?.enabled}>
       <div class="modal-overlay" onClick={handleClose}>
         <div class="modal-content promo-popup-card" onClick={(e) => e.stopPropagation()}>
-          <button type="button" class="close-modal-btn" onClick={handleClose} aria-label="Tutup">
+          <button
+            type="button"
+            class="close-modal-btn"
+            onClick={handleClose}
+            aria-label={L('Tutup', 'Close')}
+          >
             <Icons.Close />
           </button>
 
@@ -57,21 +77,21 @@ export default function PromoPopup(props) {
             <div class="promo-popup-banner">
               <img
                 src={normalizeDriveImageUrl(props.config.imageUrl)}
-                alt={props.config.title}
+                alt={tr(props.config.title)}
               />
             </div>
           </Show>
 
           <div class="promo-popup-body">
             <Show when={props.config.badge}>
-              <span class="showcase-eyebrow">{props.config.badge}</span>
+              <span class="showcase-eyebrow">{tr(props.config.badge)}</span>
             </Show>
-            <h3 class="promo-popup-title">{props.config.title}</h3>
-            <p class="promo-popup-desc">{props.config.description}</p>
+            <h3 class="promo-popup-title">{tr(props.config.title)}</h3>
+            <p class="promo-popup-desc">{tr(props.config.description)}</p>
 
             <Show when={props.config.ctaLabel}>
               <button type="button" class="btn-submit-login promo-popup-cta" onClick={handleCta}>
-                {props.config.ctaLabel}
+                {tr(props.config.ctaLabel)}
               </button>
             </Show>
           </div>

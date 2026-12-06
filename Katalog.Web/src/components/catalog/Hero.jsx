@@ -1,10 +1,12 @@
-import { createSignal, createMemo, createEffect, onCleanup, For, Show } from 'solid-js';
+import { createSignal, createMemo, createEffect, onCleanup, untrack, For, Show } from 'solid-js';
 import SearchBar from './SearchBar';
 import {
   DEFAULT_HOMEPAGE_CONFIG,
   normalizeDriveImageUrl
 } from '../../constants/homepageDefault';
 import { tr } from '../../utils/autoTranslate';
+import { escapeCssUrl } from '../../services/api';
+import { L } from '../../utils/i18n';
 
 /**
  * Komponen banner utama (Hero Section) dengan dukungan Billboard latar belakang
@@ -40,7 +42,7 @@ export default function Hero(props) {
       return;
     }
 
-    if (activeSlide() >= list.length) {
+    if (untrack(activeSlide) >= list.length) {
       setActiveSlide(0);
     }
 
@@ -75,7 +77,7 @@ export default function Hero(props) {
             {(slide, idx) => (
               <div
                 class={`hero-billboard-slide ${activeSlide() === idx() ? 'active' : ''}`}
-                style={{ 'background-image': `url("${slide.resolvedUrl}")` }}
+                style={{ 'background-image': `url("${escapeCssUrl(slide.resolvedUrl)}")` }}
               />
             )}
           </For>
@@ -98,7 +100,11 @@ export default function Hero(props) {
       <div class="container hero-content">
         <h1 class="hero-title-multiline">{tr(hero().title)}</h1>
         <p>{tr(hero().subtitle)}</p>
-        <SearchBar onSearch={props.onSearch} placeholder={tr(hero().searchPlaceholder)} />
+        <SearchBar
+          value={props.searchQuery}
+          onSearch={props.onSearch}
+          placeholder={hero().searchPlaceholder}
+        />
       </div>
 
       {/* KONTROL HALUS DI BAGIAN BAWAH HERO (HANYA MUNCUL JIKA ADA CAPTION ATAU >1 BILLBOARD) */}
@@ -114,7 +120,7 @@ export default function Hero(props) {
                 type="button"
                 class="hero-bb-arrow"
                 onClick={prevBillboard}
-                aria-label="Billboard Sebelumnya"
+                aria-label="L('Billboard Sebelumnya', 'Previous Billboard')"
               >
                 ‹
               </button>
@@ -134,7 +140,7 @@ export default function Hero(props) {
                 type="button"
                 class="hero-bb-arrow"
                 onClick={nextBillboard}
-                aria-label="Billboard Berikutnya"
+                aria-label="L('Billboard Berikutnya', 'Next Billboard')"
               >
                 ›
               </button>

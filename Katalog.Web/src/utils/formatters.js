@@ -3,7 +3,12 @@ const STATUS_BADGE_MAP = {
   Tersedia: 'badge-success',
   Available: 'badge-success',
   Booking: 'badge-warning',
-  Sold: 'badge-danger'
+  Reserved: 'badge-warning',
+  Indent: 'badge-warning',
+  'Pre-Order': 'badge-warning',
+  Sold: 'badge-danger',
+  Terjual: 'badge-danger',
+  'Sold Out': 'badge-danger'
 };
 
 /* Mengembalikan nama class badge CSS yang sesuai dengan status unit. */

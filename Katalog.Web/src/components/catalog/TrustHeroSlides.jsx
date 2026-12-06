@@ -1,4 +1,4 @@
-import { createSignal, createMemo, createEffect, For } from 'solid-js';
+import { createSignal, createMemo, createEffect, For, Show } from 'solid-js';
 import {
   DEFAULT_HOMEPAGE_CONFIG,
   normalizeDriveImageUrl
@@ -22,6 +22,10 @@ export default function TrustHeroSlides(props) {
   });
 
   const current = () => slides()[activeIndex()] || slides()[0];
+
+  const validPhotos = createMemo(() =>
+    (current().photos || []).filter((photo) => Boolean(normalizeDriveImageUrl(photo?.url)))
+  );
 
   const prevSlide = () =>
     setActiveIndex((i) => (i - 1 + slides().length) % slides().length);
@@ -66,18 +70,20 @@ export default function TrustHeroSlides(props) {
               </For>
             </div>
 
-            <div class="trust-modern-nav">
-              <button type="button" class="trust-glass-btn" onClick={prevSlide}>
-                ← {t('prevBtn')}
-              </button>
-              <button type="button" class="trust-glass-btn" onClick={nextSlide}>
-                {t('nextBtn')} →
-              </button>
-            </div>
+            <Show when={slides().length > 1}>
+              <div class="trust-modern-nav">
+                <button type="button" class="trust-glass-btn" onClick={prevSlide}>
+                  ← {t('prevBtn')}
+                </button>
+                <button type="button" class="trust-glass-btn" onClick={nextSlide}>
+                  {t('nextBtn')} →
+                </button>
+              </div>
+            </Show>
           </div>
 
           <div class="trust-modern-right">
-            <For each={current().photos || []}>
+            <For each={validPhotos()}>
               {(photo) => (
                 <div class="trust-glass-photo">
                   <img

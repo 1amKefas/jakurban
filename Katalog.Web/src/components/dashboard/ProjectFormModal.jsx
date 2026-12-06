@@ -2,9 +2,9 @@ import { createSignal, createMemo, createEffect, For, Show } from 'solid-js';
 import { createStore } from 'solid-js/store';
 import { createDefaultUnitForm } from '../../constants/defaultData';
 import { getStatusColor } from '../../utils/formatters';
-import { apiService, parseSmartRupiahNumber, resolveExactMapUrls } from '../../services/api';
+import { apiService, cleanLocationForStorage, parseSmartRupiahNumber, resolveExactMapUrls } from '../../services/api';
 import { RichTextContent } from '../../views/PropertyDetail';
-import { L, translateJakartaRegion, translateStatus } from '../../utils/i18n';
+import { L, isEn, translateJakartaRegion, translateStatus } from '../../utils/i18n';
 
 export const JAKARTA_REGIONS = {
   'Jakarta Pusat': [
@@ -387,9 +387,9 @@ export default function ProjectFormModal(props) {
       wasModalOpen = true;
       setEditingUnitIndex(null);
       setUnitDraft(createDefaultUnitForm());
-      props.setProjectForm('videos', []);
 
-      const loc = (props.projectForm.location || '').toLowerCase();
+      const normalizedLoc = cleanLocationForStorage(props.projectForm.location || '');
+      const loc = normalizedLoc.toLowerCase();
       const matchedKota = KOTA_LIST.find((kota) => loc.includes(kota.toLowerCase())) || '';
       const matchedKec = matchedKota
         ? JAKARTA_REGIONS[matchedKota].find((kec) => loc.includes(kec.toLowerCase())) || ''
@@ -415,6 +415,15 @@ export default function ProjectFormModal(props) {
         if (matchedKec) setSelectedKecamatan(matchedKec);
       }
     }
+    if (field === 'exactLocation' && /^https?:\/\/(maps\.app\.goo\.gl|goo\.gl\/maps)\//i.test(val.trim())) {
+      apiService.resolveShortMapUrl?.(val.trim())
+        .then((res) => {
+          if (res?.resolvedUrl && res.resolvedUrl !== val.trim()) {
+            props.setProjectForm('exactLocation', res.resolvedUrl);
+          }
+        })
+        .catch(() => {});
+    }
   };
 
   const handleUnitInput = (field) => (e) => {
@@ -427,10 +436,18 @@ export default function ProjectFormModal(props) {
     setUnitDraft(field, e.currentTarget.value);
   };
 
+  const appendUniquePhotos = (existing = [], incoming = []) => {
+    const merged = [...existing];
+    for (const url of incoming) {
+      if (url && !merged.includes(url)) merged.push(url);
+    }
+    return merged;
+  };
+
   const handleAddPhotoUrl = () => {
     const url = photoUrlInput().trim();
     if (!url) return;
-    props.setProjectForm('photos', [...props.projectForm.photos, url]);
+    props.setProjectForm('photos', appendUniquePhotos(props.projectForm.photos, [url]));
     setPhotoUrlInput('');
   };
 
@@ -458,7 +475,7 @@ export default function ProjectFormModal(props) {
   const handlePhotoFilesUpload = async (e) => {
     const uploadedUrls = await uploadSelectedPhotoFiles(e);
     if (uploadedUrls.length) {
-      props.setProjectForm('photos', [...props.projectForm.photos, ...uploadedUrls]);
+      props.setProjectForm('photos', appendUniquePhotos(props.projectForm.photos, uploadedUrls));
     }
   };
 
@@ -503,18 +520,16 @@ export default function ProjectFormModal(props) {
   const handleAddUnitPhotoUrl = () => {
     const url = unitPhotoUrlInput().trim();
     if (!url) return;
-    setUnitDraft('photos', [...(unitDraft.photos || []), url]);
-    if (!props.projectForm.photos.includes(url)) {
-      props.setProjectForm('photos', [...props.projectForm.photos, url]);
-    }
+    setUnitDraft('photos', appendUniquePhotos(unitDraft.photos, [url]));
+    props.setProjectForm('photos', appendUniquePhotos(props.projectForm.photos, [url]));
     setUnitPhotoUrlInput('');
   };
 
   const handleUnitPhotoFilesUpload = async (e) => {
     const uploadedUrls = await uploadSelectedPhotoFiles(e);
     if (uploadedUrls.length) {
-      setUnitDraft('photos', [...(unitDraft.photos || []), ...uploadedUrls]);
-      props.setProjectForm('photos', [...props.projectForm.photos, ...uploadedUrls]);
+      setUnitDraft('photos', appendUniquePhotos(unitDraft.photos, uploadedUrls));
+      props.setProjectForm('photos', appendUniquePhotos(props.projectForm.photos, uploadedUrls));
     }
   };
 
@@ -588,31 +603,44 @@ export default function ProjectFormModal(props) {
     e.preventDefault();
 
     if (isUploadingPhoto()) {
-      alert('Mohon tunggu proses unggah foto selesai terlebih dahulu.');
+      alert(L('Mohon tunggu proses unggah foto selesai terlebih dahulu.', 'Please wait for photo uploads to finish first.'));
       return;
     }
 
+    if (props.showUnitForm && (String(unitDraft.name || '').trim() || String(unitDraft.price || '').trim())) {
+      const proceed = confirm(L(
+        'Form unit yang sedang terbuka belum diklik "Simpan Unit ke Daftar" dan isiannya akan terabaikan. Tetap lanjut simpan proyek?',
+        'The open unit form has not been saved to the list and will be discarded. Continue saving the project anyway?'
+      ));
+      if (!proceed) return;
+    }
+
     if (!String(props.projectForm.name || '').trim()) {
-      alert('Nama Proyek / Cluster wajib diisi!');
+      alert(L('Nama Proyek / Cluster wajib diisi!', 'Project / Cluster name is required!'));
       return;
     }
 
     if (!selectedKota() || !selectedKecamatan() || !String(props.projectForm.location || '').trim()) {
-      alert('Kota Administrasi, Kecamatan, dan Lokasi Project wajib dipilih/diisi!');
+      alert(L(
+        'Kota Administrasi, Kecamatan, dan Lokasi Project wajib dipilih/diisi!',
+        'Administrative City, Sub-district, and Project Location are required!'
+      ));
       return;
     }
 
     if (!Array.isArray(props.projectForm.photos) || props.projectForm.photos.length === 0) {
-      alert('Wajib mengunggah atau menambahkan minimal 1 Foto Project!');
+      alert(L('Wajib mengunggah atau menambahkan minimal 1 Foto Project!', 'At least 1 Project Photo is required!'));
       return;
     }
 
     if (!Array.isArray(props.projectForm.units) || props.projectForm.units.length === 0) {
-      alert('Wajib menambahkan minimal 1 Tipe Unit ke dalam daftar project sebelum menyimpan!');
+      alert(L(
+        'Wajib menambahkan minimal 1 Tipe Unit ke dalam daftar project sebelum menyimpan!',
+        'Please add at least 1 Unit Type before saving the project!'
+      ));
       return;
     }
 
-    props.setProjectForm('videos', []);
     props.onSubmit(e);
   };
 
@@ -632,9 +660,22 @@ export default function ProjectFormModal(props) {
     props.setShowUnitForm(true);
   };
 
-  const handleRemoveUnitInModal = (index) => {
-    props.setProjectForm('units', removeAtIndex(props.projectForm.units, index));
-    if (editingUnitIndex() === index) resetUnitDraft();
+  const handleRemoveProjectPhoto = (index) => {
+    const removedUrl = props.projectForm.photos[index];
+    props.setProjectForm('photos', removeAtIndex(props.projectForm.photos, index));
+
+    if (!removedUrl) return;
+    // Ikut bersihkan referensi foto yang dihapus dari seluruh unit & draft unit
+    props.setProjectForm(
+      'units',
+      (props.projectForm.units || []).map((u) => ({
+        ...u,
+        photos: (u.photos || []).filter((p) => p !== removedUrl)
+      }))
+    );
+    if (Array.isArray(unitDraft.photos) && unitDraft.photos.includes(removedUrl)) {
+      setUnitDraft('photos', unitDraft.photos.filter((p) => p !== removedUrl));
+    }
   };
 
   return (
@@ -720,6 +761,20 @@ export default function ProjectFormModal(props) {
                     value={props.projectForm.location}
                     onInput={handleProjectInput('location')}
                     required
+                  />
+                </div>
+
+                <div class="input-group">
+                  <label>{L('Daya Listrik Standar (VA)', 'Standard Electricity (VA)')}</label>
+                  <input
+                    type="number"
+                    min="900"
+                    step="100"
+                    placeholder="2200"
+                    value={props.projectForm.electricity ?? 2200}
+                    onInput={(e) =>
+                      props.setProjectForm('electricity', parseInt(e.currentTarget.value, 10) || 2200)
+                    }
                   />
                 </div>
 
@@ -828,7 +883,7 @@ export default function ProjectFormModal(props) {
                               coverLabel="COVER CARD"
                               altPrefix="Photo"
                               onRemove={() =>
-                                props.setProjectForm('photos', removeAtIndex(props.projectForm.photos, idx()))
+                                handleRemoveProjectPhoto(idx())
                               }
                               onMoveLeft={() =>
                                 props.setProjectForm('photos', moveItem(props.projectForm.photos, idx(), -1))
@@ -1123,7 +1178,10 @@ export default function ProjectFormModal(props) {
                             <span class="media-pill">{(unit.photos || []).length} {L('Foto', 'Photos')}</span>
                           </div>
                           <div class="unit-item-specs">
-                            <span>{L('Rp', 'IDR')} {toRawDigitString(unit) || '0'}</span>
+                            <span>
+                              {L('Rp', 'IDR')}{' '}
+                              {Number(toRawDigitString(unit) || 0).toLocaleString(isEn() ? 'en-US' : 'id-ID')}
+                            </span>
                             <span>•</span>
                             <span>
                               {L('LT', 'Land')} {unit.landArea || '-'}m² / {L('LB', 'Bldg')} {unit.buildArea || '-'}m²

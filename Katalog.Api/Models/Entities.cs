@@ -15,6 +15,8 @@ public class Project
     public string Name { get; set; } = string.Empty;
 
     public string Location { get; set; } = string.Empty;
+    public string ExactLocation { get; set; } = string.Empty;
+    public int Electricity { get; set; } = 2200;
     public string Description { get; set; } = string.Empty;
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 

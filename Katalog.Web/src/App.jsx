@@ -48,31 +48,6 @@ const DEFAULT_ACCOUNTS = [
   }
 ];
 
-const DEFAULT_LOGS = [
-  {
-    id: 'log-1',
-    actorName: 'Super Admin (Owner)',
-    actorEmail: 'super@jakurban.com',
-    actorRole: 'SUPER_ADMIN',
-    action: 'CREATE',
-    category: 'TEAM',
-    target: 'Andi Pratama (admin@jakurban.com)',
-    details: 'Menambahkan kredensial akun Admin/Agent baru',
-    timestamp: '20 Okt 2026, 09:15'
-  },
-  {
-    id: 'log-2',
-    actorName: 'Andi Pratama',
-    actorEmail: 'admin@jakurban.com',
-    actorRole: 'ADMIN',
-    action: 'UPDATE',
-    category: 'PROJECT',
-    target: 'Cluster Setiabudi',
-    details: 'Memperbarui harga dan ketersediaan unit',
-    timestamp: '20 Okt 2026, 11:40'
-  }
-];
-
 const INITIAL_CLUSTERS = [
   computeProjectSummary({
     id: 'proj-setiabudi',
@@ -198,7 +173,7 @@ const INITIAL_CLUSTERS = [
 ];
 
 const DEFAULT_ANALYTICS = {
-  catalogViews: 1,
+  catalogViews: 0,
   chatQuestionsCount: 0,
   projectClicks: {},
   unitClicks: {}
@@ -245,9 +220,26 @@ const scrollToTop = () => window.scrollTo({ top: 0, behavior: 'smooth' });
 function App() {
   const [currentUser, setCurrentUser] = createStoredSignal('jakurban_current_user', null, { removeWhenNull: true });
   const [user, setUser] = createStoredSignal('jakurban_user_role', null, { removeWhenNull: true });
-  const [accounts, updateAccounts] = createStoredSignal('jakurban_accounts', DEFAULT_ACCOUNTS);
-  const [activityLogs, setActivityLogs] = createStoredSignal('jakurban_activity_logs', DEFAULT_LOGS);
-  const [analytics, saveAnalytics] = createStoredSignal('jakurban_analytics', DEFAULT_ANALYTICS);
+  // Hapus sisa data sensitif lama dari localStorage pengunjung jika masih tertinggal
+  try { localStorage.removeItem('jakurban_accounts'); } catch {}
+  const [accounts, updateAccounts] = createSignal([]);
+  const [publicAgents, setPublicAgents] = createSignal([]);
+  const [isLoggingIn, setIsLoggingIn] = createSignal(false);
+  const [activityLogs, setActivityLogs] = createSignal([]);
+  const [analytics, setAnalytics] = createSignal(DEFAULT_ANALYTICS);
+  const loadAdminTelemetry = async () => {
+    if (!isAdmin()) return;
+    try {
+      const [logsData, analyticsData] = await Promise.all([
+        apiService.getActivityLogs?.().catch(() => null),
+        apiService.getAnalytics?.().catch(() => null)
+      ]);
+      if (Array.isArray(logsData)) setActivityLogs(logsData);
+      if (analyticsData && typeof analyticsData === 'object') setAnalytics(analyticsData);
+    } catch {
+      // Abaikan jika koneksi sedang terputus
+    }
+  };
   const [homepageConfig, setHomepageConfig] = createStoredSignal(
     HOMEPAGE_STORAGE_KEY,
     DEFAULT_HOMEPAGE_CONFIG
@@ -324,9 +316,14 @@ function App() {
     document.body.style.overflow = isChatOpen() && isChatFullscreen() ? 'hidden' : '';
   });
 
-  /* Memeriksa apakah pengguna aktif memiliki otoritas Admin atau Super Admin. */
+  const hasServerSessionToken = () => {
+    const token = String(currentUser()?.sessionToken || '').trim();
+    return Boolean(token && !token.startsWith('local-'));
+  };
+
+  /* Memeriksa apakah pengguna aktif memiliki sesi token server yang sah + otoritas Admin/Super Admin. */
   const isAdmin = () =>
-    ['ADMIN', 'SUPER_ADMIN'].includes(user()) ||
+    hasServerSessionToken() &&
     ['ADMIN', 'SUPER_ADMIN'].includes(currentUser()?.role);
 
   const isPublicView = () => view() !== 'chatbot' && view() !== 'dashboard';
@@ -449,11 +446,7 @@ function App() {
     } catch {
       // Abaikan jika sessionStorage diblokir browser
     }
-
-    saveAnalytics((prev) => ({
-      ...prev,
-      catalogViews: (prev.catalogViews || 0) + 1
-    }));
+    apiService.trackMetric?.('CATALOG_VIEW');
   };
 
   onMount(async () => {
@@ -522,9 +515,15 @@ function App() {
 
     window.addEventListener('popstate', handlePopState);
     // Sinkronisasi sesi login antar-tab pada browser yang sama
+    // Sinkronisasi sesi login antar-tab secara aman
     const handleStorageSync = (e) => {
       if (e.key === 'jakurban_current_user') {
-        const updatedUser = e.newValue ? JSON.parse(e.newValue) : null;
+        let updatedUser = null;
+        try {
+          updatedUser = e.newValue ? JSON.parse(e.newValue) : null;
+        } catch {
+          updatedUser = null;
+        }
         setCurrentUser(updatedUser);
         setUser(updatedUser?.role ?? null);
         if (!updatedUser && view() === 'dashboard') {
@@ -540,33 +539,49 @@ function App() {
     };
     window.addEventListener('storage', handleStorageSync);
 
-    // Fungsi verifikasi sesi aktif (Last-In Wins)
+    // Fungsi verifikasi sesi aktif (Last-In Wins + Anti-Bypass localStorage)
     let isKickingSession = false;
+    const forceClearLocalSession = (alertMsg = '') => {
+      setShowLogoutModal(false);
+      setUser(null);
+      setCurrentUser(null);
+      updateAccounts([]);
+      if (view() === 'dashboard') setView('catalog');
+      if (alertMsg) alert(alertMsg);
+    };
+
     const verifyActiveSession = async () => {
       const active = currentUser();
-      if (!active?.email || isKickingSession) return;
+      const storedRole = user();
 
-      // Jika sesi lama di localStorage belum memiliki sessionToken dari server, paksa login ulang
-      if (!active.sessionToken) {
-        setUser(null);
-        setCurrentUser(null);
-        if (view() === 'dashboard') setView('catalog');
+      // Jika ada role nyangkut di localStorage tanpa user/token server valid -> langsung bersihkan!
+      if (!active && storedRole) {
+        forceClearLocalSession();
+        return;
+      }
+      if (!active || isKickingSession) return;
+
+      const token = String(active.sessionToken || '').trim();
+      if (!active.email || !token || token.startsWith('local-')) {
+        forceClearLocalSession();
         return;
       }
 
-      // Abaikan pengecekan kick jika sedang memakai token fallback lokal sementara
-      if (String(active.sessionToken).startsWith('local-')) return;
-
       try {
-        const status = await apiService.sendSessionHeartbeat?.(active.email, active.sessionToken);
+        const status = await apiService.sendSessionHeartbeat?.(active.email, token);
         if (status && status.kicked) {
           isKickingSession = true;
-          setShowLogoutModal(false);
-          setUser(null);
-          setCurrentUser(null);
-          setView('catalog');
-          alert('Sesi Anda di perangkat ini telah berakhir karena akun Anda baru saja login di perangkat atau browser lain.');
+          forceClearLocalSession(
+            'Sesi Anda di perangkat ini telah berakhir karena akun Anda login di perangkat lain atau dicabut oleh administrator.'
+          );
           isKickingSession = false;
+          return;
+        }
+
+        // Pastikan role lokal selalu sinkron dengan role otoritatif dari server (anti-manipulasi role)
+        if (status?.role && (status.role !== active.role || status.role !== storedRole)) {
+          setCurrentUser({ ...active, role: status.role });
+          setUser(status.role);
         }
       } catch {
         // Abaikan jika jaringan sedang offline sementara
@@ -585,6 +600,7 @@ function App() {
     // Cek langsung saat pertama kali buka halaman & setiap 5 detik
     verifyActiveSession();
     const heartbeatTimer = setInterval(verifyActiveSession, 5000);
+    window.addEventListener('resize', updateCatalogScrollState);
 
     onCleanup(() => {
       window.removeEventListener('popstate', handlePopState);
@@ -606,13 +622,30 @@ function App() {
       console.warn('Menggunakan katalog lokal sementara (API belum aktif):', err.message);
     }
 
+    // Publik hanya memuat kontak referral WhatsApp (tanpa email & password)
     try {
-      const serverAccounts = await apiService.getAccounts?.();
-      if (Array.isArray(serverAccounts) && serverAccounts.length > 0) {
-        updateAccounts(serverAccounts);
+      const agents = await apiService.getPublicAgents?.();
+      if (Array.isArray(agents)) {
+        setPublicAgents(agents);
       }
     } catch {
-      // Gunakan daftar akun lokal jika endpoint accounts belum terjangkau
+      // Gunakan kontak kantor default jika API belum terjangkau
+    }
+
+    // Daftar akun tim penuh hanya dimuat jika user yang login adalah SUPER_ADMIN ber-token sah
+    if (isAdmin() && currentUser()?.role === 'SUPER_ADMIN') {
+      try {
+        const serverAccounts = await apiService.getAccounts?.();
+        if (Array.isArray(serverAccounts)) {
+          updateAccounts(serverAccounts);
+        }
+      } catch {
+        // Abaikan jika sesi baru saja berakhir
+      }
+    }
+
+    if (isAdmin()) {
+      await loadAdminTelemetry();
     }
 
     try {
@@ -623,61 +656,37 @@ function App() {
     } catch {
       // Gunakan konfigurasi lokal jika endpoint site-config belum tersedia
     }
-    window.addEventListener('resize', updateCatalogScrollState);
   });
 
-  const addActivityLog = ({ action, category = 'PROJECT', target, details }, actorOverride = null) => {
-    const actor = actorOverride || currentUser() || {
-      name: 'Admin',
-      email: 'admin@jakurban.com',
-      role: user() || 'ADMIN'
-    };
-
-    const newEntry = {
-      id: `log-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-      actorName: actor.name,
-      actorEmail: actor.email,
-      actorRole: actor.role,
-      action,
-      category,
-      target,
-      details,
-      timestamp: formatTimestampId()
-    };
-
-    setActivityLogs((prev) => [newEntry, ...prev]);
-  };
-
-  const incrementClickMetric = (bucket, key) => {
-    if (isAdmin()) return;
-    saveAnalytics((prev) => ({
-      ...prev,
-      [bucket]: {
-        ...(prev[bucket] || {}),
-        [key]: ((prev[bucket] || {})[key] || 0) + 1
+  const addActivityLog = async ({ action, category = 'PROJECT', target, details }) => {
+    try {
+      const savedEntry = await apiService.createActivityLog?.({
+        action,
+        category,
+        target,
+        details
+      });
+      if (savedEntry) {
+        setActivityLogs((prev) => [savedEntry, ...prev]);
       }
-    }));
+    } catch {
+      // Abaikan jika token baru saja berakhir
+    }
   };
 
-  // Jangan hitung klik project bila yang mengklik adalah Admin / Super Admin
   const trackProjectClick = (project) => {
     if (isAdmin() || !project) return;
-    incrementClickMetric('projectClicks', project.name || `Project-${project.id}`);
+    apiService.trackMetric?.('PROJECT_CLICK', project.name || `Project-${project.id}`);
   };
 
-  // Jangan hitung klik unit bila yang mengklik adalah Admin / Super Admin
   const trackUnitClick = (unit, project) => {
     if (isAdmin() || !unit) return;
-    incrementClickMetric('unitClicks', `${unit.name} (${project?.name || 'Cluster'})`);
+    apiService.trackMetric?.('UNIT_CLICK', `${unit.name} (${project?.name || 'Cluster'})`);
   };
 
-  // Jangan hitung sesi/pertanyaan chat bila yang mencoba adalah Admin / Super Admin
   const trackChatInteraction = () => {
     if (isAdmin()) return;
-    saveAnalytics((prev) => ({
-      ...prev,
-      chatQuestionsCount: (prev.chatQuestionsCount || 0) + 1
-    }));
+    apiService.trackMetric?.('CHAT_QUESTION');
   };
 
   const handleOpenChatWithPrompt = (promptText) => {
@@ -791,7 +800,10 @@ function App() {
 
   const handleLogin = async (e) => {
     e.preventDefault();
+    if (isLoggingIn()) return;
     setLoginError('');
+    setIsLoggingIn(true);
+
     const emailInput = (loginForm.email || '').trim().toLowerCase();
     const passInput = (loginForm.password || '').trim();
 
@@ -800,8 +812,16 @@ function App() {
 
       setCurrentUser(loggedInAccount);
       setUser(loggedInAccount.role);
+      loadAdminTelemetry
       setShowLogin(false);
       setLoginError('');
+
+      if (loggedInAccount.role === 'SUPER_ADMIN') {
+        apiService.getAccounts?.()
+          .then((list) => Array.isArray(list) && updateAccounts(list))
+          .catch(() => {});
+      }
+
       addActivityLog(
         {
           action: 'LOGIN',
@@ -815,55 +835,21 @@ function App() {
       );
       setView('dashboard');
     } catch (err) {
-      // Server menolak karena password tidak sesuai (HTTP 401)
       if (err.status === 401) {
         setLoginError(t('loginPasswordInvalid'));
-        return;
-      }
-
-      // Fallback lokal jika server Render sedang cold-start / offline
-      const matchedAccount = accounts().find(
-        (acc) => acc.email.toLowerCase() === emailInput && acc.password === passInput
-      );
-
-      if (matchedAccount) {
-        const accountWithToken = {
-          ...matchedAccount,
-          sessionToken: `local-${Date.now()}`
-        };
-        setCurrentUser(accountWithToken);
-        setUser(accountWithToken.role);
-        setShowLogin(false);
-        setLoginError('');
-        addActivityLog(
-          {
-            action: 'LOGIN',
-            category: 'AUTH',
-            target: 'Portal Dashboard',
-            details: `${accountWithToken.name} masuk ke sistem sebagai ${
-              accountWithToken.role === 'SUPER_ADMIN' ? 'Super Admin' : 'Admin / Agent'
-            }`
-          },
-          accountWithToken
-        );
-        setView('dashboard');
+      } else if (err.status === 429) {
+        setLoginError(err.message);
       } else {
-        setLoginError(t('loginPasswordInvalid'));
+        setLoginError('Server autentikasi sedang tidak terjangkau. Silakan coba beberapa saat lagi.');
       }
+    } finally {
+      setIsLoggingIn(false);
     }
   };
 
-  // Tambahkan helper ini di dekat handleLogin di src/App.jsx:
   const handleOpenLogin = () => {
     setLoginError('');
     setShowLogin(true);
-    apiService.getAccounts?.()
-      .then((serverAccounts) => {
-        if (Array.isArray(serverAccounts) && serverAccounts.length > 0) {
-          updateAccounts(serverAccounts);
-        }
-      })
-      .catch(() => {});
   };
 
   // Buka Pop-Up Modal Logout
@@ -890,6 +876,9 @@ function App() {
     setUser(null);
     setCurrentUser(null);
     setView('catalog');
+    setactivityLogs([]);
+    setanalytics(DEFAULT_ANALYTICS);
+    updateAccounts([]);
   };
 
   const handleSearch = (query) => {
@@ -911,7 +900,7 @@ function App() {
 
       <main>
         <Show when={view() === 'catalog'}>
-          <Hero onSearch={handleSearch} heroConfig={homepageConfig().hero} />
+          <Hero onSearch={handleSearch} searchQuery={searchQuery()} heroConfig={homepageConfig().hero} />
           <div class="container">
             <div class="section-header">
               <div class="section-title">
@@ -930,7 +919,7 @@ function App() {
             </div>
 
             <div class="catalog-toolbar-row">
-              <FilterBar onFilter={setFilters} locations={uniqueLocations()} />
+              <FilterBar filters={filters()} onFilter={setFilters} locations={uniqueLocations()} />
               <Show when={canScrollPrev() || canScrollNext()}>
                 <div class="catalog-nav-buttons">
                   <button
@@ -1023,7 +1012,7 @@ function App() {
         <Show when={view() === 'detail' && selectedProperty()}>
           <PropertyDetail
             property={selectedProperty()}
-            accounts={accounts()}
+            accounts={publicAgents()}
             setView={setView}
             onAskChatbot={handleOpenChatWithPrompt}
             onSelectUnit={(unit) => {
@@ -1039,7 +1028,7 @@ function App() {
           <UnitDetail
             unit={selectedUnit()}
             project={selectedProperty()}
-            accounts={accounts()}
+            accounts={publicAgents()}
             onBack={() => setView('detail')}
             setView={setView}
             onAskChatbot={handleOpenChatWithPrompt}
@@ -1058,6 +1047,7 @@ function App() {
             activityLogs={activityLogs()}
             addActivityLog={addActivityLog}
             analytics={analytics()}
+            onRefreshTelemetry={loadAdminTelemetry}
             homepageConfig={homepageConfig()}
             onSaveHomepageConfig={handleSaveHomepageConfig}
             onLogout={handleLogout}
@@ -1066,18 +1056,18 @@ function App() {
       </main>
 
       <Show when={isPublicView()}>
-        <Footer />
+        <Footer accounts="{publicAgents()}"/>
       </Show>
 
       <LoginModal
         isOpen={showLogin()}
+        isSubmitting={isLoggingIn()}
         onClose={() => {
           setShowLogin(false);
           setLoginError('');
         }}
         onSubmit={handleLogin}
         setLoginForm={setLoginForm}
-        registeredEmails={(accounts() || []).map((acc) => acc.email)}
         passwordError={loginError()}
         onClearPasswordError={() => setLoginError('')}
       />
@@ -1147,11 +1137,12 @@ function App() {
       </Show>
 
       <Show when={isPublicView() && !isAdmin()}>
-        {/* WIDGET CHATBOT (MULAI DARI UKURAN KECIL, BISA DI-FULLSCREEN) */}
-        <Show when={isChatOpen() && !isAdmin() && view() !== 'dashboard'}>
-          <div 
-          ref={chatWidgetRef}
-          class={`chatbot-widget-shell ${isChatFullscreen() ? 'is-fullscreen' : ''}`}>
+        {/* WIDGET CHATBOT */}
+        <Show when={isChatOpen() && view() !== 'dashboard'}>
+          <div
+            ref={chatWidgetRef}
+            class={`chatbot-widget-shell ${isChatFullscreen() ? 'is-fullscreen' : ''}`}
+          >
             <Chatbot
               isFullscreen={isChatFullscreen()}
               onToggleFullscreen={() => setIsChatFullscreen((prev) => !prev)}
@@ -1184,12 +1175,12 @@ function App() {
           </div>
         </Show>
 
-        {/* FLOATING TRIGGER BUTTON DENGAN MASKOT BARU */}
+        {/* FLOATING TRIGGER BUTTON DENGAN MASKOT BARU (KHUSUS PENGUNJUNG PUBLIK) */}
         <Show when={isPublicView() && !isAdmin() && !isChatOpen()}>
           <JakMascotTrigger
-          view={view()}
-          propertyName={selectedProperty()?.name}
-          onOpen={() => openChatWidget()}
+            view={view()}
+            propertyName={selectedProperty()?.name}
+            onOpen={() => openChatWidget()}
           />
         </Show>
       </Show>

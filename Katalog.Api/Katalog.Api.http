@@ -1,6 +1,13 @@
 @Katalog.Api_HostAddress = http://localhost:5151
 
-GET {{Katalog.Api_HostAddress}}/weatherforecast/
+### Health Check
+GET {{Katalog.Api_HostAddress}}/
 Accept: application/json
 
-###
+### Daftar Proyek & Unit
+GET {{Katalog.Api_HostAddress}}/api/properties
+Accept: application/json
+
+### Kontak Referral Agen Publik (Tanpa Email/Password)
+GET {{Katalog.Api_HostAddress}}/api/auth/agents
+Accept: application/json

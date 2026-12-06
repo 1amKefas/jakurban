@@ -4,6 +4,7 @@ using Amazon.Runtime;
 using Amazon.S3;
 using Amazon.S3.Model;
 using Katalog.Api.Data;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
@@ -31,6 +32,47 @@ public class MediaController : ControllerBase
         _context = context;
         _configuration = configuration;
         _logger = logger;
+    }
+
+    /// <summary>
+    /// Memeriksa Magic Bytes header file gambar agar file non-gambar (HTML/JS/EXE) yang di-rename ditolak.
+    /// </summary>
+    private static bool TryDetectVerifiedImageFormat(
+        byte[] bytes,
+        out string safeExtension,
+        out string safeContentType)
+    {
+        safeExtension = "";
+        safeContentType = "";
+        if (bytes.Length < 12) return false;
+
+        // JPEG: FF D8 FF
+        if (bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF)
+        {
+            safeExtension = ".jpg";
+            safeContentType = "image/jpeg";
+            return true;
+        }
+
+        // PNG: 89 50 4E 47 0D 0A 1A 0A
+        if (bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47 &&
+            bytes[4] == 0x0D && bytes[5] == 0x0A && bytes[6] == 0x1A && bytes[7] == 0x0A)
+        {
+            safeExtension = ".png";
+            safeContentType = "image/png";
+            return true;
+        }
+
+        // WebP: RIFF....WEBP
+        if (bytes[0] == 0x52 && bytes[1] == 0x49 && bytes[2] == 0x46 && bytes[3] == 0x46 &&
+            bytes[8] == 0x57 && bytes[9] == 0x45 && bytes[10] == 0x42 && bytes[11] == 0x50)
+        {
+            safeExtension = ".webp";
+            safeContentType = "image/webp";
+            return true;
+        }
+
+        return false;
     }
 
     private (AmazonS3Client Client, string BucketName, string PublicBaseUrl)? CreateR2Client()
@@ -85,7 +127,8 @@ public class MediaController : ControllerBase
     }
 
     [HttpPost("upload")]
-    [RequestSizeLimit(10_485_760)]
+    [Authorize(Policy = "AdminOrSuperAdmin")]
+    [RequestSizeLimit(6_291_456)]
     public async Task<IActionResult> UploadImage(IFormFile file, CancellationToken ct)
     {
         if (file == null || file.Length == 0)
@@ -98,6 +141,15 @@ public class MediaController : ControllerBase
         if (string.IsNullOrWhiteSpace(ext) || !AllowedExtensions.Contains(ext))
             return BadRequest(new { message = "Format file harus .webp, .jpg, .jpeg, atau .png." });
 
+        await using var buffer = new MemoryStream();
+        await file.CopyToAsync(buffer, ct);
+        var fileBytes = buffer.ToArray();
+
+        if (!TryDetectVerifiedImageFormat(fileBytes, out var safeExt, out var safeContentType))
+        {
+            return BadRequest(new { message = "Isi file tidak valid sebagai gambar JPEG, PNG, atau WebP." });
+        }
+
         var r2 = CreateR2Client();
         if (r2 == null)
             return StatusCode(500, new { message = "Konfigurasi Cloudflare R2 belum lengkap di server." });
@@ -105,14 +157,14 @@ public class MediaController : ControllerBase
         try
         {
             using var s3Client = r2.Value.Client;
-            await using var stream = file.OpenReadStream();
+            buffer.Position = 0;
             var url = await UploadStreamToR2Async(
                 s3Client,
                 r2.Value.BucketName,
                 r2.Value.PublicBaseUrl,
-                stream,
-                ext,
-                file.ContentType ?? "image/webp",
+                buffer,
+                safeExt,
+                safeContentType,
                 ct);
 
             return Ok(new { url });
@@ -124,10 +176,8 @@ public class MediaController : ControllerBase
         }
     }
 
-    /// <summary>
-    /// Memigrasikan seluruh foto Base64 lama di tabel Projects dan Properties ke Cloudflare R2.
-    /// </summary>
     [HttpPost("migrate-base64")]
+    [Authorize(Policy = "SuperAdminOnly")]
     public async Task<IActionResult> MigrateLegacyBase64Photos(CancellationToken ct)
     {
         var r2 = CreateR2Client();
@@ -156,30 +206,38 @@ public class MediaController : ControllerBase
                     continue;
                 }
 
-                var match = Regex.Match(raw, @"^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$");
+                var match = Regex.Match(raw, @"^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$", RegexOptions.Singleline);
                 if (!match.Success)
                 {
                     result[i] = raw;
                     continue;
                 }
 
-                var mime = match.Groups[1].Value.ToLowerInvariant();
-                var ext = mime switch
+                byte[] bytes;
+                try
                 {
-                    "image/webp" => ".webp",
-                    "image/png" => ".png",
-                    _ => ".jpg"
-                };
+                    bytes = Convert.FromBase64String(match.Groups[2].Value);
+                }
+                catch
+                {
+                    result[i] = raw;
+                    continue;
+                }
 
-                var bytes = Convert.FromBase64String(match.Groups[2].Value);
+                if (!TryDetectVerifiedImageFormat(bytes, out var safeExt, out var safeMime))
+                {
+                    result[i] = raw;
+                    continue;
+                }
+
                 await using var ms = new MemoryStream(bytes);
                 var r2Url = await UploadStreamToR2Async(
                     s3Client,
                     r2.Value.BucketName,
                     r2.Value.PublicBaseUrl,
                     ms,
-                    ext,
-                    mime,
+                    safeExt,
+                    safeMime,
                     ct);
 
                 uploadedMap[raw] = r2Url;
@@ -192,8 +250,8 @@ public class MediaController : ControllerBase
         var conn = (NpgsqlConnection)_context.Database.GetDbConnection();
         if (conn.State != ConnectionState.Open) await conn.OpenAsync(ct);
 
-        // 1. Migrasi kolom Photos pada tabel Projects
-        var projectUpdates = new List<(Guid Id, string[] Photos)>();
+        // Baca semua baris dulu sebelum upload jaringan agar reader DB tidak timeout
+        var rawProjects = new List<(Guid Id, string[] Photos)>();
         await using (var readProj = new NpgsqlCommand(@"SELECT ""Id"", ""Photos"" FROM ""Projects"";", conn))
         await using (var reader = await readProj.ExecuteReaderAsync(ct))
         {
@@ -202,22 +260,20 @@ public class MediaController : ControllerBase
                 var id = reader.GetGuid(0);
                 var photos = reader.IsDBNull(1) ? Array.Empty<string>() : reader.GetFieldValue<string[]>(1);
                 if (photos.Any(p => p.StartsWith("data:image/", StringComparison.OrdinalIgnoreCase)))
-                {
-                    projectUpdates.Add((id, await ConvertArrayAsync(photos)));
-                }
+                    rawProjects.Add((id, photos));
             }
         }
 
-        foreach (var item in projectUpdates)
+        foreach (var item in rawProjects)
         {
+            var converted = await ConvertArrayAsync(item.Photos);
             await using var upd = new NpgsqlCommand(@"UPDATE ""Projects"" SET ""Photos"" = @photos WHERE ""Id"" = @id;", conn);
-            upd.Parameters.AddWithValue("@photos", item.Photos);
+            upd.Parameters.AddWithValue("@photos", converted);
             upd.Parameters.AddWithValue("@id", item.Id);
             await upd.ExecuteNonQueryAsync(ct);
         }
 
-        // 2. Migrasi kolom Photos pada tabel Properties (Unit)
-        var unitUpdates = new List<(Guid Id, string[] Photos)>();
+        var rawUnits = new List<(Guid Id, string[] Photos)>();
         await using (var readUnits = new NpgsqlCommand(@"SELECT ""Id"", ""Photos"" FROM ""Properties"";", conn))
         await using (var reader = await readUnits.ExecuteReaderAsync(ct))
         {
@@ -226,16 +282,15 @@ public class MediaController : ControllerBase
                 var id = reader.GetGuid(0);
                 var photos = reader.IsDBNull(1) ? Array.Empty<string>() : reader.GetFieldValue<string[]>(1);
                 if (photos.Any(p => p.StartsWith("data:image/", StringComparison.OrdinalIgnoreCase)))
-                {
-                    unitUpdates.Add((id, await ConvertArrayAsync(photos)));
-                }
+                    rawUnits.Add((id, photos));
             }
         }
 
-        foreach (var item in unitUpdates)
+        foreach (var item in rawUnits)
         {
+            var converted = await ConvertArrayAsync(item.Photos);
             await using var upd = new NpgsqlCommand(@"UPDATE ""Properties"" SET ""Photos"" = @photos WHERE ""Id"" = @id;", conn);
-            upd.Parameters.AddWithValue("@photos", item.Photos);
+            upd.Parameters.AddWithValue("@photos", converted);
             upd.Parameters.AddWithValue("@id", item.Id);
             await upd.ExecuteNonQueryAsync(ct);
         }
@@ -245,8 +300,8 @@ public class MediaController : ControllerBase
         return Ok(new
         {
             migratedUniqueFiles = migratedCount,
-            updatedProjects = projectUpdates.Count,
-            updatedUnits = unitUpdates.Count
+            updatedProjects = rawProjects.Count,
+            updatedUnits = rawUnits.Count
         });
     }
 }

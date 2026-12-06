@@ -1,9 +1,17 @@
-import { createSignal } from 'solid-js';
+import { createSignal, createEffect } from 'solid-js';
 import { L } from '../../utils/i18n';
 import { tr } from '../../utils/autoTranslate';
+import { Icons } from '../common/Icons';
 
 export default function SearchBar(props) {
-  const [query, setQuery] = createSignal('');
+  const [query, setQuery] = createSignal(props.value || '');
+
+  // Ikut kosongkan input saat tombol "Reset Pencarian" di App.jsx diklik
+  createEffect(() => {
+    if (props.value !== undefined) {
+      setQuery(props.value);
+    }
+  });
 
   const resolvedPlaceholder = () => {
     const raw = String(props.placeholder || '').trim();
@@ -28,10 +36,7 @@ export default function SearchBar(props) {
         onInput={(e) => setQuery(e.currentTarget.value)}
       />
       <button type="submit" class="search-pill-btn">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <circle cx="11" cy="11" r="8"></circle>
-          <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-        </svg>
+        <Icons.Search />
         <span>{L('Cari', 'Search')}</span>
       </button>
     </form>

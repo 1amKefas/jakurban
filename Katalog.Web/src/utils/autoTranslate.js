@@ -13,9 +13,15 @@ const loadLocalCache = () => {
   }
 };
 
+const MAX_CACHE_ENTRIES = 400;
 const saveLocalCache = (mapObj) => {
   try {
-    localStorage.setItem(TR_CACHE_KEY, JSON.stringify(mapObj));
+    const entries = Object.entries(mapObj || {});
+    const trimmed =
+      entries.length > MAX_CACHE_ENTRIES
+        ? Object.fromEntries(entries.slice(-MAX_CACHE_ENTRIES))
+        : mapObj;
+    localStorage.setItem(TR_CACHE_KEY, JSON.stringify(trimmed));
   } catch {
     // Abaikan jika kuota localStorage penuh
   }
@@ -46,6 +52,7 @@ const flushPendingTranslations = async () => {
       });
     }
   } catch (err) {
+    batch.forEach((txt) => attemptedThisSession.delete(txt));
     console.warn('Auto-translate dilewati sementara:', err.message);
   } finally {
     isFlushing = false;

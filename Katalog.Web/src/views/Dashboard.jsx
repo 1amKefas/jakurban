@@ -215,17 +215,36 @@ const DEFAULT_ACCOUNT_FORM = {
 };
 
 export default function Dashboard(props) {
-  const rawSavedTab = localStorage.getItem('jakurban_dashboard_tab');
-  const [adminView, setAdminViewState] = createSignal(
-    VALID_TABS.includes(rawSavedTab) ? rawSavedTab : 'analytics'
-  );
+  const isSuperAdmin = () =>
+    props.userRole === 'SUPER_ADMIN' || props.currentUser?.role === 'SUPER_ADMIN';
 
+  const SUPER_ADMIN_ONLY_TABS = ['team', 'knowledge', 'homepage'];
+  const rawSavedTab = localStorage.getItem('jakurban_dashboard_tab');
+  const initialTab =
+    VALID_TABS.includes(rawSavedTab) &&
+    (isSuperAdmin() || !SUPER_ADMIN_ONLY_TABS.includes(rawSavedTab))
+      ? rawSavedTab
+      : 'analytics';
+
+  const [adminView, setAdminViewState] = createSignal(initialTab);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = createSignal(false);
 
   const setAdminView = (tab) => {
-    setAdminViewState(tab);
+    if (adminView() === 'homepage' && tab !== 'homepage' && isHomepageDirty()) {
+      const leave = confirm(L(
+        'Ada perubahan Homepage yang belum disimpan. Yakin ingin pindah menu tanpa menyimpan?',
+        'You have unsaved Homepage changes. Leave this tab without saving?'
+      ));
+      if (!leave) return;
+      setIsHomepageDirty(false);
+    }
+    const safeTab = !isSuperAdmin() && SUPER_ADMIN_ONLY_TABS.includes(tab) ? 'analytics' : tab;
+    setAdminViewState(safeTab);
     setIsMobileSidebarOpen(false);
-    localStorage.setItem('jakurban_dashboard_tab', tab);
+    localStorage.setItem('jakurban_dashboard_tab', safeTab);
+    if (safeTab === 'analytics' || safeTab === 'logs') {
+      props.onRefreshTelemetry?.();
+    }
   };
 
   const [showProjectModal, setShowProjectModal] = createSignal(false);
@@ -239,6 +258,7 @@ export default function Dashboard(props) {
   const [logDateFrom, setLogDateFrom] = createSignal('');
   const [logDateTo, setLogDateTo] = createSignal('');
   const [logPage, setLogPage] = createSignal(1);
+  const [isHomepageDirty, setIsHomepageDirty] = createSignal(false);
   const LOGS_PER_PAGE = 8;
 
   const [editingAccountId, setEditingAccountId] = createSignal(null);
@@ -248,8 +268,6 @@ export default function Dashboard(props) {
   const [copiedId, setCopiedId] = createSignal(null);
   const [projectForm, setProjectForm] = createStore(createDefaultProjectForm());
 
-  const isSuperAdmin = () =>
-    props.userRole === 'SUPER_ADMIN' || props.currentUser?.role === 'SUPER_ADMIN';
 
   const activeUser = () =>
     props.currentUser || {
@@ -282,7 +300,15 @@ export default function Dashboard(props) {
     }
   };
 
-  onMount(loadProjectsFromBackend);
+  onMount(() => {
+    loadProjectsFromBackend();
+    props.onRefreshTelemetry?.();
+    if (isSuperAdmin()) {
+      apiService.getAccounts?.()
+        .then((list) => Array.isArray(list) && props.setAccounts?.(list))
+        .catch(() => {});
+    }
+  });
 
   const toggleExpandProject = (projectId) => {
     setExpandedProjects((prev) => ({ ...prev, [projectId]: !prev[projectId] }));
@@ -318,6 +344,7 @@ export default function Dashboard(props) {
       name: project.cluster || project.name || '',
       location: project.location || '',
       exactLocation: project.exactLocation || '',
+      electricity: project.electricity || 2200,
       description: project.description || '',
       photos: existingPhotos,
       videos: existingVideos,
@@ -355,12 +382,13 @@ export default function Dashboard(props) {
       id: editingMode ? projectForm.id : 0,
       name: projectForm.name,
       cluster: projectForm.name,
-      location: formatPublicLocation(projectForm.location),
+      location: projectForm.location,
       exactLocation: projectForm.exactLocation || '',
+      electricity: Number(projectForm.electricity || 2200),
       description: projectForm.description,
       img: mainCover,
       photos: [...projectForm.photos],
-      videos: [...projectForm.videos],
+      videos: [],
       units: projectForm.units.map((u) => ({
         ...u,
         beds: Number(u.beds || 0),
@@ -373,15 +401,22 @@ export default function Dashboard(props) {
     const mergeServerProject = (serverData) =>
       computeProjectSummary({
         ...serverData,
-        exactLocation: projectForm.exactLocation || '',
-        photos: projectForm.photos?.length ? [...projectForm.photos] : (serverData.photos || []),
-        videos: projectForm.videos?.length ? [...projectForm.videos] : (serverData.videos || []),
-        units: (serverData.units || []).map((su, idx) => ({
-          ...su,
-          carport: rawPayload.units[idx]?.carport ?? su.carport ?? 1,
-          photos: rawPayload.units[idx]?.photos?.length ? rawPayload.units[idx].photos : su.photos,
-          videos: rawPayload.units[idx]?.videos?.length ? rawPayload.units[idx].videos : su.videos
-        }))
+        exactLocation: serverData.exactLocation || projectForm.exactLocation || '',
+        electricity: serverData.electricity || Number(projectForm.electricity || 2200),
+        photos: serverData.photos?.length ? serverData.photos : [...projectForm.photos],
+        videos: [],
+        units: (serverData.units || []).map((su) => {
+          const matchedLocal = rawPayload.units.find(
+            (lu) =>
+              (lu.id && su.id && String(lu.id) === String(su.id)) ||
+              (lu.name && su.name && lu.name.trim().toLowerCase() === su.name.trim().toLowerCase())
+          );
+          return {
+            ...su,
+            carport: su.carport ?? matchedLocal?.carport ?? 1,
+            photos: su.photos?.length ? su.photos : (matchedLocal?.photos || [])
+          };
+        })
       });
 
     try {
@@ -392,15 +427,7 @@ export default function Dashboard(props) {
 
       applySavedCluster(mergeServerProject(responseData), editingMode, projectForm.id);
       setApiStatus('online');
-    } catch (err) {
-      console.warn('Simpan ke API gagal, menyimpan ke state lokal:', err.message);
-      setApiStatus('offline');
-      const fallbackPayload = computeProjectSummary({
-        ...rawPayload,
-        id: editingMode ? projectForm.id : `proj-${Date.now()}`
-      });
-      applySavedCluster(fallbackPayload, editingMode, fallbackPayload.id);
-    } finally {
+
       props.addActivityLog?.({
         action: editingMode ? 'UPDATE' : 'CREATE',
         category: 'PROJECT',
@@ -409,8 +436,15 @@ export default function Dashboard(props) {
           ? `Memperbarui data project (${rawPayload.location}) beserta ${rawPayload.units.length} tipe unit`
           : `Menambahkan project baru di ${rawPayload.location} dengan ${rawPayload.units.length} tipe unit`
       });
-      setIsSaving(false);
       closeProjectModal();
+    } catch (err) {
+      setApiStatus('offline');
+      alert(L(
+        `Gagal menyimpan project ke server: ${err.message}. Pastikan sesi login Anda masih aktif dan coba lagi.`,
+        `Failed to save project to server: ${err.message}. Please verify your session and try again.`
+      ));
+    } finally {
+      setIsSaving(false);
     }
   };
 
@@ -420,19 +454,23 @@ export default function Dashboard(props) {
       `Apakah Anda yakin ingin menghapus "${targetProject?.name || 'project ini'}" beserta seluruh unitnya?`,
       `Are you sure you want to delete "${targetProject?.name || 'this project'}" and all its units?`
     ))) return;
+
     try {
       await apiService.deleteProject(id);
       setApiStatus('online');
+      props.setClusters(props.clusters.filter((p) => p.id !== id));
+      props.addActivityLog?.({
+        action: 'DELETE',
+        category: 'PROJECT',
+        target: targetProject?.name || `Project #${id}`,
+        details: 'Menghapus project beserta seluruh inventori unit di dalamnya'
+      });
     } catch (err) {
-      console.warn('Hapus di API gagal, menghapus dari state lokal:', err.message);
+      alert(L(
+        `Gagal menghapus project di server: ${err.message}`,
+        `Failed to delete project on server: ${err.message}`
+      ));
     }
-    props.setClusters(props.clusters.filter((p) => p.id !== id));
-    props.addActivityLog?.({
-      action: 'DELETE',
-      category: 'PROJECT',
-      target: targetProject?.name || `Project #${id}`,
-      details: 'Menghapus project beserta seluruh inventori unit di dalamnya'
-    });
   };
 
   const handleDeleteUnitFromTable = async (project, unitId) => {
@@ -441,24 +479,25 @@ export default function Dashboard(props) {
       `Hapus unit "${targetUnit?.name || ''}" dari ${project.name}?`,
       `Delete unit "${targetUnit?.name || ''}" from ${project.name}?`
     ))) return;
+
     const updatedUnits = (project.units || []).filter((u) => u.id !== unitId);
     const updatedProjectPayload = computeProjectSummary({ ...project, units: updatedUnits });
 
     try {
       const saved = await apiService.updateProject(project.id, updatedProjectPayload);
       props.setClusters(props.clusters.map((p) => (p.id === project.id ? saved : p)));
-    } catch {
-      props.setClusters(
-        props.clusters.map((p) => (p.id === project.id ? updatedProjectPayload : p))
-      );
+      props.addActivityLog?.({
+        action: 'DELETE',
+        category: 'UNIT',
+        target: `${targetUnit?.name || 'Unit'} — ${project.name}`,
+        details: `Menghapus tipe unit dari project ${project.name}`
+      });
+    } catch (err) {
+      alert(L(
+        `Gagal menghapus unit di server: ${err.message}`,
+        `Failed to delete unit on server: ${err.message}`
+      ));
     }
-
-    props.addActivityLog?.({
-      action: 'DELETE',
-      category: 'UNIT',
-      target: `${targetUnit?.name || 'Unit'} — ${project.name}`,
-      details: `Menghapus tipe unit dari project ${project.name}`
-    });
   };
 
   const generateRandomPassword = () => {
@@ -476,7 +515,7 @@ export default function Dashboard(props) {
     setNewAccountForm({
       name: acc.name || '',
       email: acc.email || '',
-      password: acc.password || '',
+      password: '',
       phone: acc.phone || '',
       slug: acc.slug || '',
       role: acc.role || 'ADMIN',
@@ -489,7 +528,7 @@ export default function Dashboard(props) {
     setNewAccountForm({ ...DEFAULT_ACCOUNT_FORM });
   };
 
-  const handleCreateAccount = (e) => {
+  const handleCreateAccount = async (e) => {
     e.preventDefault();
     if (!isSuperAdmin()) return;
 
@@ -499,8 +538,11 @@ export default function Dashboard(props) {
     const cleanPhone = newAccountForm.phone.trim();
     const targetEditId = editingAccountId();
 
-    if (!cleanName || !cleanEmail || !cleanPassword) {
-      alert(L('Nama, Email, dan Password wajib diisi.', 'Name, Email, and Password are required.'));
+    if (!cleanName || !cleanEmail || (!targetEditId && !cleanPassword)) {
+      alert(L(
+        'Nama, Email, dan Password (untuk akun baru) wajib diisi.',
+        'Name, Email, and Password (for new accounts) are required.'
+      ));
       return;
     }
 
@@ -521,38 +563,50 @@ export default function Dashboard(props) {
         existingAcc?.slug && existingAcc?.name?.trim().toLowerCase() === cleanName.toLowerCase()
           ? existingAcc.slug
           : createAgentSlug(cleanName);
-      const updatedAccountObj = {
-        ...existingAcc,
+
+      const payload = {
         id: targetEditId,
         name: cleanName,
         email: cleanEmail,
-        password: cleanPassword,
+        password: cleanPassword, // Kosong = pertahankan hash password lama di server
         phone: cleanPhone,
         slug: preservedSlug,
         role: newAccountForm.role,
-        title: newAccountForm.title || 'Property Agent'
+        title: newAccountForm.title || 'Property Agent',
+        createdAt: existingAcc?.createdAt || ''
       };
 
-      apiService.saveAccount?.(updatedAccountObj).catch(() => {});
-      const updatedList = (props.accounts || []).map((acc) =>
-        acc.id === targetEditId ? updatedAccountObj : acc
-      );
-      props.setAccounts?.(updatedList);
-      props.addActivityLog?.({
-        action: 'UPDATE',
-        category: 'TEAM',
-        target: `${cleanName} (${cleanEmail})`,
-        details: `Memperbarui kredensial akun ${
-          newAccountForm.role === 'SUPER_ADMIN' ? 'Super Admin' : 'Admin / Agent'
-        } (${newAccountForm.title || 'Property Agent'})`
-      });
+      try {
+        const savedAcc = await apiService.saveAccount(payload);
+        const updatedList = (props.accounts || []).map((acc) =>
+          acc.id === targetEditId ? savedAcc : acc
+        );
+        props.setAccounts?.(updatedList);
+        props.addActivityLog?.({
+          action: 'UPDATE',
+          category: 'TEAM',
+          target: `${cleanName} (${cleanEmail})`,
+          details: `Memperbarui data akun ${
+            newAccountForm.role === 'SUPER_ADMIN' ? 'Super Admin' : 'Admin / Agent'
+          }${cleanPassword ? ' (termasuk reset password)' : ''}`
+        });
 
-      handleCancelEditAccount();
+        const isEditingSelf = existingAcc?.email?.toLowerCase() === activeUser().email?.toLowerCase();
+        if (isEditingSelf && (cleanPassword || cleanEmail !== existingAcc?.email?.toLowerCase())) {
+          alert(L(
+            'Kredensial akun Anda telah diperbarui. Silakan login kembali menggunakan kredensial baru.',
+            'Your credentials were updated. Please sign in again with your new credentials.'
+          ));
+        }
+        handleCancelEditAccount();
+      } catch (err) {
+        alert(err.message);
+      }
       return;
     }
 
     const now = new Date();
-    const createdAccount = {
+    const payload = {
       id: `usr-${Date.now()}`,
       name: cleanName,
       email: cleanEmail,
@@ -571,21 +625,34 @@ export default function Dashboard(props) {
         now.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
     };
 
-    apiService.saveAccount?.(createdAccount).catch(() => {});
-    props.setAccounts?.([...(props.accounts || []), createdAccount]);
-    props.addActivityLog?.({
-      action: 'CREATE',
-      category: 'TEAM',
-      target: `${cleanName} (${cleanEmail})`,
-      details: `Membuat kredensial login ${
-        createdAccount.role === 'SUPER_ADMIN' ? 'Super Admin' : 'Admin / Agent'
-      } (${createdAccount.title})`
-    });
+    try {
+      const savedAcc = await apiService.saveAccount(payload);
+      props.setAccounts?.([...(props.accounts || []), savedAcc]);
+      props.addActivityLog?.({
+        action: 'CREATE',
+        category: 'TEAM',
+        target: `${cleanName} (${cleanEmail})`,
+        details: `Membuat kredensial login ${
+          savedAcc.role === 'SUPER_ADMIN' ? 'Super Admin' : 'Admin / Agent'
+        } (${savedAcc.title})`
+      });
 
-    setNewAccountForm({ ...DEFAULT_ACCOUNT_FORM });
+      // Salin kredensial satu kali saat baru dibuat karena setelahnya password ter-hash di server
+      navigator.clipboard?.writeText(
+        `Akses Login JakUrban OS\nNama: ${cleanName}\nRole: ${savedAcc.role}\nEmail: ${cleanEmail}\nPassword: ${cleanPassword}`
+      ).catch(() => {});
+
+      alert(L(
+        `Akun ${cleanName} berhasil dibuat & di-hash! Email dan password sementara telah disalin ke clipboard.`,
+        `Account ${cleanName} created & hashed! Email and initial password have been copied to clipboard.`
+      ));
+      setNewAccountForm({ ...DEFAULT_ACCOUNT_FORM });
+    } catch (err) {
+      alert(err.message);
+    }
   };
 
-  const handleRemoveAccount = (acc) => {
+  const handleRemoveAccount = async (acc) => {
     if (!isSuperAdmin()) return;
     if (acc.email.toLowerCase() === activeUser().email?.toLowerCase()) {
       alert(L(
@@ -599,13 +666,18 @@ export default function Dashboard(props) {
       `Revoke login access for ${acc.name} (${acc.email})?`
     ))) return;
 
-    apiService.deleteAccount(acc.id).catch(() => {});
-    props.setAccounts?.((props.accounts || []).filter((item) => item.id !== acc.id));    props.addActivityLog?.({
-      action: 'DELETE',
-      category: 'TEAM',
-      target: `${acc.name} (${acc.email})`,
-      details: 'Mencabut akses kredensial akun dari sistem'
-    });
+    try {
+      await apiService.deleteAccount(acc.id);
+      props.setAccounts?.((props.accounts || []).filter((item) => item.id !== acc.id));
+      props.addActivityLog?.({
+        action: 'DELETE',
+        category: 'TEAM',
+        target: `${acc.name} (${acc.email})`,
+        details: 'Mencabut akses kredensial akun dari sistem'
+      });
+    } catch (err) {
+      alert(err.message);
+    }
   };
 
   const togglePasswordVisibility = (id) => {
@@ -613,7 +685,7 @@ export default function Dashboard(props) {
   };
 
   const copyAccountCredentials = (acc) => {
-    const text = `Akses Login JakUrban OS\nNama: ${acc.name}\nRole: ${acc.role}\nEmail: ${acc.email}\nPassword: ${acc.password}`;
+    const text = `Akses Login JakUrban OS\nNama: ${acc.name}\nRole: ${acc.role}\nEmail: ${acc.email}\n(Gunakan fitur Edit untuk reset password jika lupa)`;
     navigator.clipboard?.writeText(text);
     setCopiedId(acc.id);
     setTimeout(() => setCopiedId(null), 2000);
@@ -640,8 +712,15 @@ export default function Dashboard(props) {
     return Number.isNaN(fallbackDate.getTime()) ? null : fallbackDate;
   };
 
+  const visibleLogs = createMemo(() => {
+    const logs = props.activityLogs || [];
+    return isSuperAdmin()
+      ? logs
+      : logs.filter((l) => l.category === 'PROJECT' || l.category === 'UNIT');
+  });
+
   const filteredLogs = createMemo(() => {
-    let logs = props.activityLogs || [];
+    let logs = visibleLogs();
 
     // Sesuai FR-13: Admin biasa hanya melihat log CRUD Proyek & Unit
     if (!isSuperAdmin()) {
@@ -774,7 +853,7 @@ export default function Dashboard(props) {
           >
             <SvgIcon.Activity />
             <span>{L('Log Aktivitas', 'Activity Logs')}</span>
-            <span class="nav-counter">{(props.activityLogs || []).length}</span>
+            <span class="nav-counter">{visibleLogs().length}</span>
           </button>
 
           <Show when={isSuperAdmin()}>
@@ -807,7 +886,20 @@ export default function Dashboard(props) {
 
           <div class="nav-divider"></div>
 
-          <button class="nav-btn" onClick={() => props.setView?.('catalog')}>
+          <button
+            class="nav-btn"
+            onClick={() => {
+              if (adminView() === 'homepage' && isHomepageDirty()) {
+                const leave = confirm(L(
+                  'Ada perubahan Homepage yang belum disimpan. Keluar ke Katalog tanpa menyimpan?',
+                  'You have unsaved Homepage changes. Return to Catalog without saving?'
+                ));
+                if (!leave) return;
+                setIsHomepageDirty(false);
+              }
+              props.setView?.('catalog');
+            }}
+          >
             <SvgIcon.Globe />
             <span>{L('Kembali ke Katalog', 'Back to Catalog')}</span>
           </button>
@@ -965,7 +1057,7 @@ export default function Dashboard(props) {
               </div>
 
               <div class="mini-log-list">
-                <For each={(props.activityLogs || []).slice(0, 4)}>
+                <For each={visibleLogs().slice(0, 4)}>
                   {(log) => (
                     <div class="mini-log-item">
                       <span class={getActionBadgeClass(log.action)}>{log.action}</span>
@@ -1500,10 +1592,14 @@ export default function Dashboard(props) {
                   <div class="password-generator-row">
                     <input
                       type="text"
-                      placeholder={L('Masukkan atau generate password', 'Enter or generate a password')}
+                      placeholder={
+                        editingAccountId()
+                          ? L('Kosongkan jika tidak ingin mengubah password', 'Leave blank to keep current password')
+                          : L('Masukkan atau generate password', 'Enter or generate a password')
+                      }
                       value={newAccountForm.password}
                       onInput={(e) => setNewAccountForm('password', e.currentTarget.value)}
-                      required
+                      required={!editingAccountId()}
                     />
                     <button
                       type="button"
@@ -1591,17 +1687,7 @@ export default function Dashboard(props) {
                             <div class="cred-box">
                               <div class="cred-email">{acc.email}</div>
                               <div class="cred-pass-row">
-                                <code>{isPassShown() ? acc.password : '••••••••'}</code>
-                                <button
-                                  type="button"
-                                  class="icon-Action-tiny"
-                                  onClick={() => togglePasswordVisibility(acc.id)}
-                                  title={isPassShown() ? L('Sembunyikan', 'Hide') : L('Lihat Password', 'Show Password')}
-                                >
-                                  <Show when={isPassShown()} fallback={<SvgIcon.Eye />}>
-                                    <SvgIcon.EyeOff />
-                                  </Show>
-                                </button>
+                                <code>PBKDF2 ••••••••</code>
                               </div>
                             </div>
                           </td>
@@ -1679,6 +1765,7 @@ export default function Dashboard(props) {
             onSaveConfig={props.onSaveHomepageConfig}
             setView={props.setView}
             addActivityLog={props.addActivityLog}
+            onDirtyChange={setIsHomepageDirty}
           />
         </Show>
       </main>

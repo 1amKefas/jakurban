@@ -1,44 +1,23 @@
-import { createSignal, createMemo, createEffect, Show } from 'solid-js';
+import { createSignal, createMemo, createEffect, onCleanup, Show } from 'solid-js';
 import { Icons } from './Icons';
 import logoImg from '../../assets/img/jakhome og.png';
-import { t } from '../../utils/i18n';
+import { t, L } from '../../utils/i18n';
 
 const STRICT_EMAIL_REGEX = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
 
-/* Modal autentikasi khusus Administrator & Agent JakUrban. */
+/* Modal autentikasi khusus Administrator & Agent JakUrban (bebas Account Enumeration). */
 export default function LoginModal(props) {
   const [email, setEmail] = createSignal('');
   const [password, setPassword] = createSignal('');
   const [emailTouched, setEmailTouched] = createSignal(false);
   const [showPassword, setShowPassword] = createSignal(false);
 
-  const registeredEmailSet = createMemo(
-    () =>
-      new Set(
-        (props.registeredEmails || [])
-          .map((item) => String(item || '').trim().toLowerCase())
-          .filter(Boolean)
-      )
+  const isEmailFormatValid = createMemo(() => STRICT_EMAIL_REGEX.test(email().trim()));
+  const canSubmit = createMemo(
+    () => isEmailFormatValid() && password().trim().length > 0 && !props.isSubmitting
   );
 
-  const normalizedEmail = createMemo(() => email().trim().toLowerCase());
-  const isEmailFormatValid = createMemo(() => STRICT_EMAIL_REGEX.test(normalizedEmail()));
-  const isEmailRegistered = createMemo(
-    () => isEmailFormatValid() && registeredEmailSet().has(normalizedEmail())
-  );
-
-  // Kolom password & submit hanya terbuka jika email valid DAN terdaftar
-  const isPasswordUnlocked = createMemo(() => isEmailRegistered());
-  const canSubmit = createMemo(() => isPasswordUnlocked() && password().trim().length > 0);
-
-  const emailErrorMsg = createMemo(() => {
-    if (!emailTouched() || !email().trim()) return '';
-    if (!isEmailFormatValid()) return t('loginEmailInvalid');
-    if (!isEmailRegistered()) return t('loginEmailNotFound');
-    return '';
-  });
-
-  // Reset form setiap modal ditutup
+  // Reset form setiap modal ditutup + tutup dengan tombol Escape
   createEffect(() => {
     if (!props.isOpen) {
       setEmail('');
@@ -47,7 +26,16 @@ export default function LoginModal(props) {
       setShowPassword(false);
       props.setLoginForm?.('email', '');
       props.setLoginForm?.('password', '');
+      return;
     }
+
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape' && !props.isSubmitting) {
+        props.onClose?.();
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    onCleanup(() => document.removeEventListener('keydown', handleKeyDown));
   });
 
   const handleEmailInput = (e) => {
@@ -55,26 +43,21 @@ export default function LoginModal(props) {
     setEmail(val);
     if (!emailTouched() && val.length > 0) setEmailTouched(true);
     props.onClearPasswordError?.();
-    props.setLoginForm('email', val);
+    props.setLoginForm?.('email', val);
 
-    const cleanVal = val.trim().toLowerCase();
-    const stillRegistered =
-      STRICT_EMAIL_REGEX.test(cleanVal) && registeredEmailSet().has(cleanVal);
-
-    // Kunci & bersihkan password kembali jika email diubah menjadi tidak terdaftar
-    if (!stillRegistered && password()) {
+    if (!STRICT_EMAIL_REGEX.test(val.trim()) && password()) {
       setPassword('');
       setShowPassword(false);
-      props.setLoginForm('password', '');
+      props.setLoginForm?.('password', '');
     }
   };
 
   const handlePasswordInput = (e) => {
-    if (!isPasswordUnlocked()) return;
+    if (!isEmailFormatValid()) return;
     const val = e.currentTarget.value;
     setPassword(val);
     props.onClearPasswordError?.();
-    props.setLoginForm('password', val);
+    props.setLoginForm?.('password', val);
   };
 
   const handleFormSubmit = (e) => {
@@ -85,12 +68,12 @@ export default function LoginModal(props) {
 
   return (
     <Show when={props.isOpen}>
-      <div class="modal-overlay" onClick={props.onClose}>
+      <div class="modal-overlay" onClick={() => !props.isSubmitting && props.onClose?.()}>
         <div class="modal-content login-modal-card" onClick={(e) => e.stopPropagation()}>
           <button
             type="button"
             class="close-modal-btn"
-            onClick={props.onClose}
+            onClick={() => !props.isSubmitting && props.onClose?.()}
             aria-label={t('loginModalClose')}
           >
             <Icons.Close />
@@ -108,7 +91,7 @@ export default function LoginModal(props) {
               <div
                 class={`modal-input-wrap ${
                   emailTouched() && email().trim().length > 0
-                    ? isEmailRegistered()
+                    ? isEmailFormatValid()
                       ? 'is-valid'
                       : 'is-invalid'
                     : ''
@@ -122,9 +105,10 @@ export default function LoginModal(props) {
                   value={email()}
                   onInput={handleEmailInput}
                   onBlur={() => setEmailTouched(true)}
+                  disabled={props.isSubmitting}
                   required
                 />
-                <Show when={isEmailRegistered()}>
+                <Show when={emailTouched() && isEmailFormatValid()}>
                   <span class="input-trailing-icon valid" aria-hidden="true">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
                       <polyline points="20 6 9 17 4 12"></polyline>
@@ -132,16 +116,16 @@ export default function LoginModal(props) {
                   </span>
                 </Show>
               </div>
-              <Show when={emailErrorMsg()}>
-                <span class="field-feedback invalid">{emailErrorMsg()}</span>
+              <Show when={emailTouched() && email().trim().length > 0 && !isEmailFormatValid()}>
+                <span class="field-feedback invalid">{t('loginEmailInvalid')}</span>
               </Show>
             </div>
 
-            <div class={`modal-field ${!isPasswordUnlocked() ? 'is-locked' : ''}`}>
+            <div class={`modal-field ${!isEmailFormatValid() ? 'is-locked' : ''}`}>
               <label for="login-password-input">{t('loginPasswordLabel')}</label>
               <div
                 class={`modal-input-wrap ${
-                  !isPasswordUnlocked()
+                  !isEmailFormatValid()
                     ? 'is-disabled'
                     : props.passwordError
                     ? 'is-invalid'
@@ -153,17 +137,17 @@ export default function LoginModal(props) {
                   type={showPassword() ? 'text' : 'password'}
                   autocomplete="current-password"
                   placeholder={
-                    isPasswordUnlocked()
+                    isEmailFormatValid()
                       ? t('loginPasswordPlaceholder')
                       : t('loginPasswordLocked')
                   }
                   value={password()}
                   onInput={handlePasswordInput}
-                  disabled={!isPasswordUnlocked()}
+                  disabled={!isEmailFormatValid() || props.isSubmitting}
                   required
                 />
                 <Show
-                  when={isPasswordUnlocked()}
+                  when={isEmailFormatValid()}
                   fallback={
                     <span class="input-trailing-icon locked" aria-hidden="true">
                       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -223,7 +207,11 @@ export default function LoginModal(props) {
                 <polyline points="10 17 15 12 10 7"></polyline>
                 <line x1="15" y1="12" x2="3" y2="12"></line>
               </svg>
-              <span>{t('loginSubmitBtn')}</span>
+              <span>
+                {props.isSubmitting
+                  ? L('Memverifikasi...', 'Verifying...')
+                  : t('loginSubmitBtn')}
+              </span>
             </button>
           </form>
 

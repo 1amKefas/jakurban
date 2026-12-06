@@ -256,6 +256,12 @@ export default function KnowledgeBaseManager(props) {
   const handleFileSelect = async (e) => {
     const file = e.currentTarget.files?.[0];
     if (!file) return;
+    const MAX_KB_FILE_BYTES = 10 * 1024 * 1024;
+    if (file.size > MAX_KB_FILE_BYTES) {
+      alert(L('Ukuran file maksimal 10 MB.', 'Maximum file size is 10 MB.'));
+      e.currentTarget.value = '';
+      return;
+    }
     setForm('fileName', file.name);
     if (!form.title) {
       setForm('title', file.name.replace(/\.[^/.]+$/, ''));

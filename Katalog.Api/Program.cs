@@ -1,21 +1,24 @@
-using System.Collections.Concurrent;
 using System.Data;
-using System.Text.Json.Serialization;
-using Katalog.Api.Data;
-using Katalog.Api.Services;
-using Microsoft.AspNetCore.Http.Features;
-using Microsoft.EntityFrameworkCore;
-using Npgsql;
-using System.Threading.RateLimiting;
-using Microsoft.AspNetCore.RateLimiting;
-using System.Text.Json;
-using Microsoft.Extensions.Caching.Memory;
+using System.Net;
+using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Threading.RateLimiting;
+using Katalog.Api.Data;
+using Katalog.Api.Services;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
+using Npgsql;
 
 var builder = WebApplication.CreateBuilder(args);
 
-const long MaxPayloadSizeBytes = 524_288_000;
+// Batas payload aman (15 MB) karena media foto diunggah ke Cloudflare R2, bukan Base64 raksasa
+const long MaxPayloadSizeBytes = 15_728_640;
 
 builder.WebHost.ConfigureKestrel(options =>
 {
@@ -27,7 +30,7 @@ builder.Services.Configure<FormOptions>(options =>
     options.MultipartBodyLengthLimit = MaxPayloadSizeBytes;
 });
 
-// 1. Database Context (PostgreSQL + pgvector) dengan Timeout & KeepAlive yang tahan gangguan jaringan
+// 1. Database Context (PostgreSQL + pgvector)
 var rawConnStr = builder.Configuration.GetConnectionString("DefaultConnection") ?? "";
 var connStringBuilder = new NpgsqlConnectionStringBuilder(rawConnStr)
 {
@@ -50,18 +53,42 @@ builder.Services.AddDbContext<ApplicationDbContext>(options =>
         }
     ));
 
-// 2. Registrasi CORS untuk Frontend Solid.js (Vite)
+// 2. CORS Whitelist (Dev lokal + origin produksi dari konfigurasi/env var Cors__AllowedOrigins__0)
+var configuredOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? Array.Empty<string>();
+var allowedOrigins = configuredOrigins
+    .Concat(new[]
+    {
+        "http://localhost:3000",
+        "http://localhost:5173",
+        "http://127.0.0.1:3000",
+        "http://127.0.0.1:5173"
+    })
+    .Select(o => o.Trim().TrimEnd('/'))
+    .Where(o => !string.IsNullOrWhiteSpace(o))
+    .Distinct(StringComparer.OrdinalIgnoreCase)
+    .ToArray();
+
 builder.Services.AddCors(options =>
 {
     options.AddPolicy("AllowFrontend", policy =>
     {
-        policy.AllowAnyOrigin()
-              .AllowAnyHeader()
-              .AllowAnyMethod();
+        policy.WithOrigins(allowedOrigins)
+              .WithMethods("GET", "POST", "PUT", "DELETE", "OPTIONS")
+              .WithHeaders("Content-Type", "Authorization", "X-Session-Token");
     });
 });
 
-// 3. Controllers + IgnoreCycles
+// 3. Autentikasi Token Sesi & Otorisasi RBAC (NFR-4)
+builder.Services.AddSingleton<SessionTokenStore>();
+builder.Services
+    .AddAuthentication(SessionAuthHandler.SchemeName)
+    .AddScheme<AuthenticationSchemeOptions, SessionAuthHandler>(SessionAuthHandler.SchemeName, _ => { });
+
+builder.Services.AddAuthorizationBuilder()
+    .AddPolicy("SuperAdminOnly", policy => policy.RequireRole("SUPER_ADMIN"))
+    .AddPolicy("AdminOrSuperAdmin", policy => policy.RequireRole("ADMIN", "SUPER_ADMIN"));
+
+// 4. Controllers + IgnoreCycles
 builder.Services.AddControllers()
     .AddJsonOptions(options =>
     {
@@ -72,16 +99,57 @@ builder.Services.AddControllers()
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
 
-// 4. Registrasi HttpClient untuk layanan Embedding & RAG Chatbot (Gemini AI)
+// 5. HttpClient untuk layanan Embedding & RAG Chatbot
 builder.Services.AddHttpClient<IEmbeddingService, OpenAiEmbeddingService>(client =>
 {
     client.Timeout = TimeSpan.FromSeconds(90);
 });
 
-// 5. MemoryCache (untuk sesi chat dengan TTL agar bebas memory leak)
+// 6. MemoryCache
 builder.Services.AddMemoryCache();
 
-// 6. Rate Limiter khusus endpoint Chatbot (anti-spam & pengaman kuota token)
+// Helper resolusi IP klien yang aman dari spoofing header CF-Connecting-IP
+static bool IsTrustedProxyIp(IPAddress? ip)
+{
+    if (ip == null) return false;
+    if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
+    if (IPAddress.IsLoopback(ip)) return true;
+
+    var bytes = ip.GetAddressBytes();
+    if (bytes.Length != 4) return false;
+
+    return bytes[0] == 10 ||
+           (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31) ||
+           (bytes[0] == 192 && bytes[1] == 168) ||
+           (bytes[0] == 100 && bytes[1] >= 64 && bytes[1] <= 127); // CGNAT internal cloud proxy (Render)
+}
+
+static string ResolveClientIp(HttpContext httpContext)
+{
+    var remoteIp = httpContext.Connection.RemoteIpAddress;
+    if (remoteIp?.IsIPv4MappedToIPv6 == true) remoteIp = remoteIp.MapToIPv4();
+
+    // Hanya baca X-Forwarded-For jika koneksi langsung datang dari reverse proxy internal
+    if (IsTrustedProxyIp(remoteIp))
+    {
+        var forwarded = httpContext.Request.Headers["X-Forwarded-For"].FirstOrDefault();
+        if (!string.IsNullOrWhiteSpace(forwarded))
+        {
+            var hops = forwarded.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            // Ambil hop paling kanan yang bukan IP internal proxy agar tidak bisa dipalsukan klien
+            for (int i = hops.Length - 1; i >= 0; i--)
+            {
+                if (IPAddress.TryParse(hops[i], out var hopIp) && !IsTrustedProxyIp(hopIp))
+                    return hopIp.ToString();
+            }
+            if (hops.Length > 0) return hops[^1];
+        }
+    }
+
+    return remoteIp?.ToString() ?? "unknown";
+}
+
+// 7. Rate Limiters (Chatbot, Login anti brute-force, dan Auto-Translate)
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
@@ -89,33 +157,46 @@ builder.Services.AddRateLimiter(options =>
     {
         context.HttpContext.Response.ContentType = "application/json; charset=utf-8";
         await context.HttpContext.Response.WriteAsync(
-            "{\"reply\":\"Permintaan Anda terlalu cepat. Mohon tunggu sebentar sebelum mengirim pesan berikutnya.\"}",
+            "{\"message\":\"Terlalu banyak permintaan. Mohon tunggu sebentar sebelum mencoba lagi.\",\"reply\":\"Permintaan Anda terlalu cepat. Mohon tunggu sebentar sebelum mengirim pesan berikutnya.\"}",
             ct);
     };
 
-    options.AddPolicy("chat-limit", httpContext =>
-    {
-        var clientIp =
-            httpContext.Request.Headers["CF-Connecting-IP"].FirstOrDefault()
-            ?? httpContext.Request.Headers["X-Forwarded-For"].FirstOrDefault()?.Split(',')[0].Trim()
-            ?? httpContext.Connection.RemoteIpAddress?.ToString()
-            ?? "unknown";
-
-        return RateLimitPartition.GetFixedWindowLimiter(clientIp, _ => new FixedWindowRateLimiterOptions
+    options.AddPolicy("chat-limit", ctx =>
+        RateLimitPartition.GetFixedWindowLimiter(ResolveClientIp(ctx), _ => new FixedWindowRateLimiterOptions
         {
             PermitLimit = 8,
             Window = TimeSpan.FromMinutes(1),
             QueueLimit = 0
-        });
-    });
+        }));
+
+    options.AddPolicy("login-limit", ctx =>
+        RateLimitPartition.GetFixedWindowLimiter(ResolveClientIp(ctx), _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = 5,
+            Window = TimeSpan.FromMinutes(1),
+            QueueLimit = 0
+        }));
+
+    options.AddPolicy("translate-limit", ctx =>
+        RateLimitPartition.GetFixedWindowLimiter(ResolveClientIp(ctx), _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = 20,
+            Window = TimeSpan.FromMinutes(1),
+            QueueLimit = 0
+        }));
 });
 
 var app = builder.Build();
 
-// Cache sesi login di RAM agar /api/auth/heartbeat instan (0ms) dan tidak membebani database Neon setiap 5 detik
-var activeSessionCache = new ConcurrentDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+static void AddParam(IDbCommand cmd, string name, object? value)
+{
+    var p = cmd.CreateParameter();
+    p.ParameterName = name;
+    p.Value = value ?? DBNull.Value;
+    cmd.Parameters.Add(p);
+}
 
-// Auto-inisialisasi ekstensi pgvector & skema tabel pada database Cloud (Neon.tech)
+// Auto-inisialisasi skema tabel & migrasi otomatis password plaintext lama ke PBKDF2 hash (NFR-3)
 using (var scope = app.Services.CreateScope())
 {
     try
@@ -169,7 +250,6 @@ using (var scope = app.Services.CreateScope())
                 ""ActiveSessionToken"" text,
                 ""LastActiveAt"" timestamp with time zone
             );
-
             CREATE TABLE IF NOT EXISTS ""KnowledgeDocuments"" (
                 ""Id"" text PRIMARY KEY,
                 ""Title"" text NOT NULL,
@@ -178,13 +258,11 @@ using (var scope = app.Services.CreateScope())
                 ""Content"" text NOT NULL DEFAULT '',
                 ""CreatedAt"" text NOT NULL DEFAULT ''
             );
-            
             CREATE TABLE IF NOT EXISTS ""SiteConfigs"" (
                 ""Key"" text PRIMARY KEY,
                 ""ConfigJson"" text NOT NULL DEFAULT '',
                 ""UpdatedAt"" timestamp with time zone NOT NULL DEFAULT NOW()
             );
-
             CREATE TABLE IF NOT EXISTS ""TranslationCache"" (
                 ""Hash"" text PRIMARY KEY,
                 ""TargetLang"" text NOT NULL DEFAULT 'en-US',
@@ -192,13 +270,101 @@ using (var scope = app.Services.CreateScope())
                 ""TranslatedText"" text NOT NULL DEFAULT '',
                 ""CreatedAt"" timestamp with time zone NOT NULL DEFAULT NOW()
             );
-
-            INSERT INTO ""UserAccounts"" (""Id"", ""Name"", ""Email"", ""Password"", ""Phone"", ""Slug"", ""Role"", ""Title"", ""CreatedAt"")
-            VALUES
-                ('usr-super-1', 'Super Admin (Owner)', 'super@jakurban.com', '123', '6287819112003', 'owner', 'SUPER_ADMIN', 'Principal / Super Admin', '01 Okt 2026, 09:00'),
-                ('usr-admin-1', 'Andi Pratama', 'admin@jakurban.com', '123', '6281298765432', 'andi-pratama', 'ADMIN', 'Senior Property Agent', '05 Okt 2026, 09:30')
-            ON CONFLICT (""Email"") DO NOTHING;
+            
         ");
+
+        db.Database.ExecuteSqlRaw(@"
+            ALTER TABLE ""Projects"" ADD COLUMN IF NOT EXISTS ""ExactLocation"" text NOT NULL DEFAULT '';
+            ALTER TABLE ""Projects"" ADD COLUMN IF NOT EXISTS ""Electricity"" integer NOT NULL DEFAULT 2200;
+            ALTER TABLE ""KnowledgeDocuments"" ADD COLUMN IF NOT EXISTS ""Embedding"" vector(1536);
+
+            CREATE TABLE IF NOT EXISTS ""ActivityLogs"" (
+                ""Id"" text PRIMARY KEY,
+                ""ActorName"" text NOT NULL DEFAULT '',
+                ""ActorEmail"" text NOT NULL DEFAULT '',
+                ""ActorRole"" text NOT NULL DEFAULT 'ADMIN',
+                ""Action"" text NOT NULL DEFAULT 'UPDATE',
+                ""Category"" text NOT NULL DEFAULT 'PROJECT',
+                ""Target"" text NOT NULL DEFAULT '',
+                ""Details"" text NOT NULL DEFAULT '',
+                ""TimestampText"" text NOT NULL DEFAULT '',
+                ""CreatedAt"" timestamp with time zone NOT NULL DEFAULT NOW()
+            );
+
+            CREATE TABLE IF NOT EXISTS ""AnalyticsMetrics"" (
+                ""MetricType"" text NOT NULL,
+                ""MetricKey"" text NOT NULL,
+                ""Count"" bigint NOT NULL DEFAULT 0,
+                ""UpdatedAt"" timestamp with time zone NOT NULL DEFAULT NOW(),
+                PRIMARY KEY (""MetricType"", ""MetricKey"")
+            );
+        ");
+
+        // Indeks HNSW untuk pencarian Cosine Distance berkecepatan tinggi di pgvector (NFR-2)
+        try
+        {
+            db.Database.ExecuteSqlRaw(@"
+                CREATE INDEX IF NOT EXISTS ""IX_DocumentChunks_Embedding_Hnsw""
+                ON ""DocumentChunks"" USING hnsw (""Embedding"" vector_cosine_ops);
+                CREATE INDEX IF NOT EXISTS ""IX_KnowledgeDocuments_Embedding_Hnsw""
+                ON ""KnowledgeDocuments"" USING hnsw (""Embedding"" vector_cosine_ops);
+            ");
+        }
+        catch (Exception idxEx)
+        {
+            Console.WriteLine($"[HNSW Index Note]: {idxEx.Message}");
+        }
+
+        var conn = db.Database.GetDbConnection();
+        if (conn.State != ConnectionState.Open) conn.Open();
+
+        // Seed akun awal hanya jika belum ada (langsung dalam bentuk hash PBKDF2)
+        var initialSeedPassword = builder.Configuration["Security:InitialSeedPassword"]?.Trim();
+        if (string.IsNullOrWhiteSpace(initialSeedPassword)) initialSeedPassword = "123";
+
+        using (var seedCmd = conn.CreateCommand())
+        {
+            seedCmd.CommandText = @"
+                INSERT INTO ""UserAccounts"" (""Id"", ""Name"", ""Email"", ""Password"", ""Phone"", ""Slug"", ""Role"", ""Title"", ""CreatedAt"")
+                VALUES
+                    ('usr-super-1', 'Super Admin (Owner)', 'super@jakurban.com', @superPass, '6287819112003', 'owner', 'SUPER_ADMIN', 'Principal / Super Admin', '01 Okt 2026, 09:00'),
+                    ('usr-admin-1', 'Andi Pratama', 'admin@jakurban.com', @adminPass, '6281298765432', 'andi-pratama', 'ADMIN', 'Senior Property Agent', '05 Okt 2026, 09:30')
+                ON CONFLICT (""Email"") DO NOTHING;";
+            AddParam(seedCmd, "@superPass", PasswordSecurity.HashPassword(initialSeedPassword));
+            AddParam(seedCmd, "@adminPass", PasswordSecurity.HashPassword(initialSeedPassword));
+            seedCmd.ExecuteNonQuery();
+        }
+
+        // Migrasi otomatis seluruh baris password plaintext lama menjadi hash PBKDF2 (NFR-3)
+        var legacyAccounts = new List<(string Id, string PlainPassword)>();
+        using (var readCmd = conn.CreateCommand())
+        {
+            readCmd.CommandText = @"SELECT ""Id"", ""Password"" FROM ""UserAccounts"";";
+            using var reader = readCmd.ExecuteReader();
+            while (reader.Read())
+            {
+                var id = reader.GetString(0);
+                var storedPass = reader.IsDBNull(1) ? "" : reader.GetString(1);
+                if (!string.IsNullOrEmpty(storedPass) && !PasswordSecurity.IsHashed(storedPass))
+                {
+                    legacyAccounts.Add((id, storedPass));
+                }
+            }
+        }
+
+        foreach (var item in legacyAccounts)
+        {
+            using var updCmd = conn.CreateCommand();
+            updCmd.CommandText = @"UPDATE ""UserAccounts"" SET ""Password"" = @hash WHERE ""Id"" = @id;";
+            AddParam(updCmd, "@hash", PasswordSecurity.HashPassword(item.PlainPassword));
+            AddParam(updCmd, "@id", item.Id);
+            updCmd.ExecuteNonQuery();
+        }
+
+        if (legacyAccounts.Count > 0)
+        {
+            Console.WriteLine($"[Security Migration]: {legacyAccounts.Count} password akun berhasil dimigrasi ke PBKDF2 hash.");
+        }
     }
     catch (Exception ex)
     {
@@ -215,24 +381,57 @@ if (app.Environment.IsDevelopment())
 app.UseRouting();
 app.UseCors("AllowFrontend");
 app.UseRateLimiter();
+app.UseAuthentication();
 app.UseAuthorization();
 
 app.MapGet("/", () => Results.Ok(new
 {
     status = "online",
     service = "JakUrban Catalog & RAG Chatbot API",
-    endpoints = new[] { "/api/properties", "/api/chat", "/api/auth/accounts" }
+    endpoints = new[]
+    {
+        "/api/properties",
+        "/api/chat",
+        "/api/site-config",
+        "/api/translate",
+        "/api/auth/agents",
+        "/api/auth/login"
+    }
 }));
 
-static void AddParam(IDbCommand cmd, string name, object? value)
+// GET: /api/auth/agents (Publik: hanya data kontak referral WhatsApp, TANPA email & password)
+app.MapGet("/api/auth/agents", async (ApplicationDbContext db) =>
 {
-    var p = cmd.CreateParameter();
-    p.ParameterName = name;
-    p.Value = value ?? DBNull.Value;
-    cmd.Parameters.Add(p);
-}
+    try
+    {
+        var list = new List<object>();
+        var conn = db.Database.GetDbConnection();
+        if (conn.State != ConnectionState.Open) await conn.OpenAsync();
 
-// GET: /api/auth/accounts
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = @"SELECT ""Id"", ""Name"", ""Phone"", ""Slug"", ""Title"" FROM ""UserAccounts"" ORDER BY ""CreatedAt"" ASC;";
+        using var reader = await cmd.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            list.Add(new
+            {
+                id = reader.GetString(0),
+                name = reader.GetString(1),
+                phone = reader.IsDBNull(2) ? "" : reader.GetString(2),
+                slug = reader.IsDBNull(3) ? "" : reader.GetString(3),
+                title = reader.IsDBNull(4) ? "" : reader.GetString(4)
+            });
+        }
+        return Results.Ok(list);
+    }
+    catch (Exception ex)
+    {
+        Console.WriteLine($"[GET /api/auth/agents Warning]: {ex.Message}");
+        return Results.Ok(Array.Empty<object>());
+    }
+});
+
+// GET: /api/auth/accounts (Khusus SUPER_ADMIN — tidak pernah mengembalikan password)
 app.MapGet("/api/auth/accounts", async (ApplicationDbContext db) =>
 {
     try
@@ -242,7 +441,7 @@ app.MapGet("/api/auth/accounts", async (ApplicationDbContext db) =>
         if (conn.State != ConnectionState.Open) await conn.OpenAsync();
 
         using var cmd = conn.CreateCommand();
-        cmd.CommandText = @"SELECT ""Id"", ""Name"", ""Email"", ""Password"", ""Phone"", ""Slug"", ""Role"", ""Title"", ""CreatedAt"" FROM ""UserAccounts"" ORDER BY ""CreatedAt"" ASC;";
+        cmd.CommandText = @"SELECT ""Id"", ""Name"", ""Email"", ""Phone"", ""Slug"", ""Role"", ""Title"", ""CreatedAt"" FROM ""UserAccounts"" ORDER BY ""CreatedAt"" ASC;";
         using var reader = await cmd.ExecuteReaderAsync();
         while (await reader.ReadAsync())
         {
@@ -251,28 +450,33 @@ app.MapGet("/api/auth/accounts", async (ApplicationDbContext db) =>
                 id = reader.GetString(0),
                 name = reader.GetString(1),
                 email = reader.GetString(2),
-                password = reader.GetString(3),
-                phone = reader.IsDBNull(4) ? "" : reader.GetString(4),
-                slug = reader.IsDBNull(5) ? "" : reader.GetString(5),
-                role = reader.GetString(6),
-                title = reader.IsDBNull(7) ? "" : reader.GetString(7),
-                createdAt = reader.IsDBNull(8) ? "" : reader.GetString(8)
+                phone = reader.IsDBNull(3) ? "" : reader.GetString(3),
+                slug = reader.IsDBNull(4) ? "" : reader.GetString(4),
+                role = reader.GetString(5),
+                title = reader.IsDBNull(6) ? "" : reader.GetString(6),
+                createdAt = reader.IsDBNull(7) ? "" : reader.GetString(7),
+                hasPassword = true
             });
         }
         return Results.Ok(list);
     }
     catch (Exception ex)
     {
-        Console.WriteLine($"[GET /api/auth/accounts Warning]: {ex.Message}");
-        return Results.Ok(Array.Empty<object>());
+        Console.WriteLine($"[GET /api/auth/accounts Error]: {ex.Message}");
+        return Results.Json(new { message = "Gagal memuat daftar akun." }, statusCode: 503);
     }
-});
+}).RequireAuthorization("SuperAdminOnly");
 
-// POST: /api/auth/login (Last-In Wins)
-app.MapPost("/api/auth/login", async (ApplicationDbContext db, AuthLoginDto req) =>
+// POST: /api/auth/login (Verifikasi PBKDF2 Hash + Rate Limit + Last-In Wins)
+app.MapPost("/api/auth/login", async (ApplicationDbContext db, SessionTokenStore sessionStore, AuthLoginDto req) =>
 {
     var cleanEmail = (req.Email ?? "").Trim().ToLowerInvariant();
     var cleanPass = (req.Password ?? "").Trim();
+
+    if (string.IsNullOrWhiteSpace(cleanEmail) || string.IsNullOrWhiteSpace(cleanPass))
+    {
+        return Results.Json(new { message = "Email dan kata sandi wajib diisi." }, statusCode: 400);
+    }
 
     try
     {
@@ -283,21 +487,20 @@ app.MapPost("/api/auth/login", async (ApplicationDbContext db, AuthLoginDto req)
         cmd.CommandText = @"
             SELECT ""Id"", ""Name"", ""Email"", ""Password"", ""Phone"", ""Slug"", ""Role"", ""Title"", ""CreatedAt""
             FROM ""UserAccounts""
-            WHERE LOWER(""Email"") = @email AND ""Password"" = @pass
+            WHERE LOWER(""Email"") = @email
             LIMIT 1;";
         AddParam(cmd, "@email", cleanEmail);
-        AddParam(cmd, "@pass", cleanPass);
 
         using var reader = await cmd.ExecuteReaderAsync();
         if (!await reader.ReadAsync())
         {
-            return Results.Json(new { message = "Kredensial tidak valid. Pastikan email dan password sesuai dengan yang terdaftar." }, statusCode: 401);
+            return Results.Json(new { message = "Kredensial tidak valid. Pastikan email dan kata sandi sesuai." }, statusCode: 401);
         }
 
         var id = reader.GetString(0);
         var name = reader.GetString(1);
         var email = reader.GetString(2);
-        var password = reader.GetString(3);
+        var storedPassword = reader.GetString(3);
         var phone = reader.IsDBNull(4) ? "" : reader.GetString(4);
         var slug = reader.IsDBNull(5) ? "" : reader.GetString(5);
         var role = reader.GetString(6);
@@ -305,8 +508,14 @@ app.MapPost("/api/auth/login", async (ApplicationDbContext db, AuthLoginDto req)
         var createdAt = reader.IsDBNull(8) ? "" : reader.GetString(8);
         await reader.CloseAsync();
 
-        var newSessionToken = Guid.NewGuid().ToString("N");
-        activeSessionCache[cleanEmail] = newSessionToken;
+        if (!PasswordSecurity.VerifyPassword(storedPassword, cleanPass))
+        {
+            return Results.Json(new { message = "Kredensial tidak valid. Pastikan email dan kata sandi sesuai." }, statusCode: 401);
+        }
+
+        // Token kriptografis 256-bit yang aman
+        var newSessionToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
+        sessionStore.SetSession(new ActiveSessionInfo(id, email, name, role, newSessionToken));
 
         using var updateCmd = conn.CreateCommand();
         updateCmd.CommandText = @"UPDATE ""UserAccounts"" SET ""ActiveSessionToken"" = @token, ""LastActiveAt"" = @now WHERE ""Id"" = @id;";
@@ -315,12 +524,12 @@ app.MapPost("/api/auth/login", async (ApplicationDbContext db, AuthLoginDto req)
         AddParam(updateCmd, "@id", id);
         await updateCmd.ExecuteNonQueryAsync();
 
+        // Jangan pernah kirim kolom password di response JSON
         return Results.Ok(new
         {
             id,
             name,
             email,
-            password,
             phone,
             slug,
             role,
@@ -331,28 +540,30 @@ app.MapPost("/api/auth/login", async (ApplicationDbContext db, AuthLoginDto req)
     }
     catch (Exception ex)
     {
-        Console.WriteLine($"[POST /api/auth/login DB Timeout]: {ex.Message}");
+        Console.WriteLine($"[POST /api/auth/login DB Error]: {ex.Message}");
         return Results.StatusCode(503);
     }
-});
+}).RequireRateLimiting("login-limit");
 
-// POST: /api/auth/heartbeat (Cek dari RAM terlebih dahulu agar instan & bebas timeout DB)
-app.MapPost("/api/auth/heartbeat", async (ApplicationDbContext db, AuthSessionDto req) =>
+// POST: /api/auth/heartbeat (Verifikasi sesi Last-In Wins + kembalikan role aktual dari server)
+app.MapPost("/api/auth/heartbeat", async (ApplicationDbContext db, SessionTokenStore sessionStore, AuthSessionDto req) =>
 {
     if (string.IsNullOrWhiteSpace(req.Email) || string.IsNullOrWhiteSpace(req.SessionToken))
         return Results.Unauthorized();
 
     var cleanEmail = req.Email.Trim().ToLowerInvariant();
 
-    // 1. Jika email sudah ada di cache RAM, verifikasi langsung dalam < 0.1ms tanpa kueri DB!
-    if (activeSessionCache.TryGetValue(cleanEmail, out var cachedToken))
+    if (sessionStore.TryGetTokenByEmail(cleanEmail, out var cachedToken))
     {
-        return string.Equals(cachedToken, req.SessionToken, StringComparison.Ordinal)
-            ? Results.Ok(new { active = true })
-            : Results.Unauthorized();
+        if (string.Equals(cachedToken, req.SessionToken, StringComparison.Ordinal) &&
+            sessionStore.TryGetByToken(req.SessionToken, out var activeInfo) &&
+            activeInfo != null)
+        {
+            return Results.Ok(new { active = true, role = activeInfo.Role });
+        }
+        return Results.Unauthorized();
     }
 
-    // 2. Jika server baru restart (cache kosong), cek ke DB dengan pengaman try-catch
     try
     {
         var conn = db.Database.GetDbConnection();
@@ -360,41 +571,47 @@ app.MapPost("/api/auth/heartbeat", async (ApplicationDbContext db, AuthSessionDt
 
         using var cmd = conn.CreateCommand();
         cmd.CommandText = @"
-            SELECT ""ActiveSessionToken""
+            SELECT ""Id"", ""Email"", ""Name"", ""Role"", ""ActiveSessionToken""
             FROM ""UserAccounts""
             WHERE LOWER(""Email"") = @email
             LIMIT 1;";
         AddParam(cmd, "@email", cleanEmail);
 
-        var dbToken = (await cmd.ExecuteScalarAsync())?.ToString();
-        if (!string.IsNullOrWhiteSpace(dbToken))
-        {
-            activeSessionCache[cleanEmail] = dbToken!;
-            return string.Equals(dbToken, req.SessionToken, StringComparison.Ordinal)
-                ? Results.Ok(new { active = true })
-                : Results.Unauthorized();
-        }
-        return Results.Unauthorized();
+        using var reader = await cmd.ExecuteReaderAsync();
+        if (!await reader.ReadAsync()) return Results.Unauthorized();
+
+        var dbToken = reader.IsDBNull(4) ? null : reader.GetString(4);
+        if (string.IsNullOrWhiteSpace(dbToken)) return Results.Unauthorized();
+
+        var sessionInfo = new ActiveSessionInfo(
+            UserId: reader.GetString(0),
+            Email: reader.GetString(1),
+            Name: reader.GetString(2),
+            Role: reader.GetString(3),
+            Token: dbToken);
+        sessionStore.SetSession(sessionInfo);
+
+        return string.Equals(dbToken, req.SessionToken, StringComparison.Ordinal)
+            ? Results.Ok(new { active = true, role = sessionInfo.Role })
+            : Results.Unauthorized();
     }
     catch (Exception ex)
     {
-        // Jangan crash atau menendang user keluar jika koneksi ke Neon sedang timeout sesaat
         Console.WriteLine($"[Heartbeat DB Transient Timeout Ignored]: {ex.Message}");
         return Results.Ok(new { active = true, transientOffline = true });
     }
 });
 
-// POST: /api/auth/logout
-app.MapPost("/api/auth/logout", async (ApplicationDbContext db, AuthSessionDto req) =>
+// POST: /api/auth/logout (Wajib menyertakan SessionToken valid — mencegah force-logout oleh pihak luar)
+app.MapPost("/api/auth/logout", async (ApplicationDbContext db, SessionTokenStore sessionStore, AuthSessionDto req) =>
 {
-    if (string.IsNullOrWhiteSpace(req.Email)) return Results.Ok();
-    var cleanEmail = req.Email.Trim().ToLowerInvariant();
+    if (string.IsNullOrWhiteSpace(req.Email) || string.IsNullOrWhiteSpace(req.SessionToken))
+        return Results.Unauthorized();
 
-    if (activeSessionCache.TryGetValue(cleanEmail, out var cachedToken) &&
-        (string.IsNullOrWhiteSpace(req.SessionToken) || cachedToken == req.SessionToken))
-    {
-        activeSessionCache.TryRemove(cleanEmail, out _);
-    }
+    var cleanEmail = req.Email.Trim().ToLowerInvariant();
+    var token = req.SessionToken.Trim();
+
+    sessionStore.RemoveIfTokenMatches(cleanEmail, token);
 
     try
     {
@@ -405,9 +622,9 @@ app.MapPost("/api/auth/logout", async (ApplicationDbContext db, AuthSessionDto r
         cmd.CommandText = @"
             UPDATE ""UserAccounts""
             SET ""ActiveSessionToken"" = NULL, ""LastActiveAt"" = NULL
-            WHERE LOWER(""Email"") = @email AND (""ActiveSessionToken"" = @token OR @token IS NULL OR @token = '');";
+            WHERE LOWER(""Email"") = @email AND ""ActiveSessionToken"" = @token;";
         AddParam(cmd, "@email", cleanEmail);
-        AddParam(cmd, "@token", req.SessionToken ?? "");
+        AddParam(cmd, "@token", token);
         await cmd.ExecuteNonQueryAsync();
     }
     catch (Exception ex)
@@ -418,13 +635,55 @@ app.MapPost("/api/auth/logout", async (ApplicationDbContext db, AuthSessionDto r
     return Results.Ok(new { loggedOut = true });
 });
 
-// POST: /api/auth/accounts
-app.MapPost("/api/auth/accounts", async (ApplicationDbContext db, UserAccountDto acc) =>
+// POST: /api/auth/accounts (Khusus SUPER_ADMIN — hash password baru & cabut sesi lama jika kredensial berubah)
+app.MapPost("/api/auth/accounts", async (ApplicationDbContext db, SessionTokenStore sessionStore, UserAccountDto acc) =>
 {
+    var cleanName = (acc.Name ?? "").Trim();
+    var cleanEmail = (acc.Email ?? "").Trim().ToLowerInvariant();
+    var cleanPass = (acc.Password ?? "").Trim();
+    var cleanRole = (acc.Role ?? "ADMIN").Trim().ToUpperInvariant();
+
+    if (string.IsNullOrWhiteSpace(cleanName) || string.IsNullOrWhiteSpace(cleanEmail))
+        return Results.BadRequest(new { message = "Nama dan email akun wajib diisi." });
+
+    if (cleanRole != "ADMIN" && cleanRole != "SUPER_ADMIN")
+        return Results.BadRequest(new { message = "Role harus ADMIN atau SUPER_ADMIN." });
+
+    var targetId = string.IsNullOrWhiteSpace(acc.Id)
+        ? $"usr-{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}"
+        : acc.Id.Trim();
+
     try
     {
         var conn = db.Database.GetDbConnection();
         if (conn.State != ConnectionState.Open) await conn.OpenAsync();
+
+        string? existingEmail = null;
+        string? existingPasswordHash = null;
+
+        using (var checkCmd = conn.CreateCommand())
+        {
+            checkCmd.CommandText = @"SELECT ""Email"", ""Password"" FROM ""UserAccounts"" WHERE ""Id"" = @id LIMIT 1;";
+            AddParam(checkCmd, "@id", targetId);
+            using var reader = await checkCmd.ExecuteReaderAsync();
+            if (await reader.ReadAsync())
+            {
+                existingEmail = reader.GetString(0);
+                existingPasswordHash = reader.GetString(1);
+            }
+        }
+
+        bool isNewAccount = existingPasswordHash == null;
+        if (isNewAccount && string.IsNullOrWhiteSpace(cleanPass))
+            return Results.BadRequest(new { message = "Kata sandi wajib diisi untuk akun baru." });
+
+        bool passwordChanged = !string.IsNullOrWhiteSpace(cleanPass);
+        var finalPasswordHash = passwordChanged
+            ? PasswordSecurity.HashPassword(cleanPass)
+            : existingPasswordHash!;
+
+        bool emailChanged = !isNewAccount &&
+                            !string.Equals(existingEmail, cleanEmail, StringComparison.OrdinalIgnoreCase);
 
         using var cmd = conn.CreateCommand();
         cmd.CommandText = @"
@@ -437,50 +696,95 @@ app.MapPost("/api/auth/accounts", async (ApplicationDbContext db, UserAccountDto
                 ""Phone"" = EXCLUDED.""Phone"",
                 ""Slug"" = EXCLUDED.""Slug"",
                 ""Role"" = EXCLUDED.""Role"",
-                ""Title"" = EXCLUDED.""Title"";";
-        AddParam(cmd, "@id", string.IsNullOrWhiteSpace(acc.Id) ? $"usr-{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}" : acc.Id);
-        AddParam(cmd, "@name", acc.Name ?? "");
-        AddParam(cmd, "@email", (acc.Email ?? "").Trim().ToLowerInvariant());
-        AddParam(cmd, "@pass", acc.Password ?? "");
-        AddParam(cmd, "@phone", acc.Phone ?? "");
-        AddParam(cmd, "@slug", acc.Slug ?? "");
-        AddParam(cmd, "@role", acc.Role ?? "ADMIN");
-        AddParam(cmd, "@title", acc.Title ?? "Property Agent");
+                ""Title"" = EXCLUDED.""Title"",
+                ""ActiveSessionToken"" = CASE
+                    WHEN @invalidateSession THEN NULL
+                    ELSE ""UserAccounts"".""ActiveSessionToken""
+                END;";
+
+        bool shouldInvalidate = !isNewAccount && (passwordChanged || emailChanged);
+        AddParam(cmd, "@id", targetId);
+        AddParam(cmd, "@name", cleanName);
+        AddParam(cmd, "@email", cleanEmail);
+        AddParam(cmd, "@pass", finalPasswordHash);
+        AddParam(cmd, "@phone", (acc.Phone ?? "").Trim());
+        AddParam(cmd, "@slug", (acc.Slug ?? "").Trim());
+        AddParam(cmd, "@role", cleanRole);
+        AddParam(cmd, "@title", string.IsNullOrWhiteSpace(acc.Title) ? "Property Agent" : acc.Title.Trim());
         AddParam(cmd, "@createdAt", acc.CreatedAt ?? "");
+        AddParam(cmd, "@invalidateSession", shouldInvalidate);
         await cmd.ExecuteNonQueryAsync();
 
-        return Results.Ok(acc);
+        if (shouldInvalidate)
+        {
+            if (!string.IsNullOrWhiteSpace(existingEmail)) sessionStore.RemoveByEmail(existingEmail);
+            sessionStore.RemoveByEmail(cleanEmail);
+        }
+
+        return Results.Ok(new
+        {
+            id = targetId,
+            name = cleanName,
+            email = cleanEmail,
+            phone = (acc.Phone ?? "").Trim(),
+            slug = (acc.Slug ?? "").Trim(),
+            role = cleanRole,
+            title = string.IsNullOrWhiteSpace(acc.Title) ? "Property Agent" : acc.Title.Trim(),
+            createdAt = acc.CreatedAt ?? "",
+            hasPassword = true
+        });
+    }
+    catch (PostgresException pgEx) when (pgEx.SqlState == "23505")
+    {
+        return Results.Conflict(new { message = "Email tersebut sudah terdaftar pada akun lain." });
     }
     catch (Exception ex)
     {
-        Console.WriteLine($"[POST /api/auth/accounts Warning]: {ex.Message}");
-        return Results.Ok(acc);
+        Console.WriteLine($"[POST /api/auth/accounts Error]: {ex.Message}");
+        return Results.Json(new { message = "Gagal menyimpan data akun ke database." }, statusCode: 503);
     }
-});
+}).RequireAuthorization("SuperAdminOnly");
 
-// DELETE: /api/auth/accounts/{id}
-app.MapDelete("/api/auth/accounts/{id}", async (ApplicationDbContext db, string id) =>
+// DELETE: /api/auth/accounts/{id} (Khusus SUPER_ADMIN — langsung mencabut sesi di RAM & DB)
+app.MapDelete("/api/auth/accounts/{id}", async (ClaimsPrincipal caller, ApplicationDbContext db, SessionTokenStore sessionStore, string id) =>
 {
+    var callerId = caller.FindFirstValue(ClaimTypes.NameIdentifier);
+    if (string.Equals(callerId, id, StringComparison.OrdinalIgnoreCase))
+        return Results.BadRequest(new { message = "Anda tidak dapat menghapus akun Anda sendiri yang sedang aktif." });
+
     try
     {
         var conn = db.Database.GetDbConnection();
         if (conn.State != ConnectionState.Open) await conn.OpenAsync();
 
+        string? targetEmail = null;
+        using (var selCmd = conn.CreateCommand())
+        {
+            selCmd.CommandText = @"SELECT ""Email"" FROM ""UserAccounts"" WHERE ""Id"" = @id LIMIT 1;";
+            AddParam(selCmd, "@id", id);
+            targetEmail = (await selCmd.ExecuteScalarAsync())?.ToString();
+        }
+
         using var cmd = conn.CreateCommand();
         cmd.CommandText = @"DELETE FROM ""UserAccounts"" WHERE ""Id"" = @id;";
         AddParam(cmd, "@id", id);
         await cmd.ExecuteNonQueryAsync();
+
+        if (!string.IsNullOrWhiteSpace(targetEmail))
+            sessionStore.RemoveByEmail(targetEmail);
+
+        return Results.NoContent();
     }
     catch (Exception ex)
     {
-        Console.WriteLine($"[DELETE /api/auth/accounts Warning]: {ex.Message}");
+        Console.WriteLine($"[DELETE /api/auth/accounts Error]: {ex.Message}");
+        return Results.Json(new { message = "Gagal menghapus akun dari database." }, statusCode: 503);
     }
-    return Results.NoContent();
-});
+}).RequireAuthorization("SuperAdminOnly");
 
 const string SiteConfigCacheKey = "jakurban_site_config_homepage";
 
-// GET: /api/site-config
+// GET: /api/site-config (Publik)
 app.MapGet("/api/site-config", async (ApplicationDbContext db, IMemoryCache cache, HttpResponse response) =>
 {
     response.Headers.CacheControl = "no-store, no-cache, must-revalidate";
@@ -496,15 +800,6 @@ app.MapGet("/api/site-config", async (ApplicationDbContext db, IMemoryCache cach
     {
         var conn = db.Database.GetDbConnection();
         if (conn.State != ConnectionState.Open) await conn.OpenAsync();
-
-        using var ensureCmd = conn.CreateCommand();
-        ensureCmd.CommandText = @"
-            CREATE TABLE IF NOT EXISTS ""SiteConfigs"" (
-                ""Key"" text PRIMARY KEY,
-                ""ConfigJson"" text NOT NULL DEFAULT '',
-                ""UpdatedAt"" timestamp with time zone NOT NULL DEFAULT NOW()
-            );";
-        await ensureCmd.ExecuteNonQueryAsync();
 
         using var cmd = conn.CreateCommand();
         cmd.CommandText = @"SELECT ""ConfigJson"" FROM ""SiteConfigs"" WHERE ""Key"" = 'homepage' LIMIT 1;";
@@ -525,7 +820,7 @@ app.MapGet("/api/site-config", async (ApplicationDbContext db, IMemoryCache cach
     }
 });
 
-// PUT: /api/site-config
+// PUT: /api/site-config (Khusus SUPER_ADMIN)
 app.MapPut("/api/site-config", async (ApplicationDbContext db, IMemoryCache cache, HttpRequest request) =>
 {
     string jsonStr;
@@ -548,15 +843,6 @@ app.MapPut("/api/site-config", async (ApplicationDbContext db, IMemoryCache cach
         var conn = db.Database.GetDbConnection();
         if (conn.State != ConnectionState.Open) await conn.OpenAsync();
 
-        using var ensureCmd = conn.CreateCommand();
-        ensureCmd.CommandText = @"
-            CREATE TABLE IF NOT EXISTS ""SiteConfigs"" (
-                ""Key"" text PRIMARY KEY,
-                ""ConfigJson"" text NOT NULL DEFAULT '',
-                ""UpdatedAt"" timestamp with time zone NOT NULL DEFAULT NOW()
-            );";
-        await ensureCmd.ExecuteNonQueryAsync();
-
         using var cmd = conn.CreateCommand();
         cmd.CommandText = @"
             INSERT INTO ""SiteConfigs"" (""Key"", ""ConfigJson"", ""UpdatedAt"")
@@ -574,9 +860,9 @@ app.MapPut("/api/site-config", async (ApplicationDbContext db, IMemoryCache cach
     catch (Exception ex)
     {
         Console.WriteLine($"[PUT /api/site-config Error]: {ex.Message}");
-        return Results.Json(new { message = $"Gagal menyimpan konfigurasi homepage: {ex.Message}" }, statusCode: 503);
+        return Results.Json(new { message = "Gagal menyimpan konfigurasi homepage." }, statusCode: 503);
     }
-});
+}).RequireAuthorization("SuperAdminOnly");
 
 static string ComputeTranslationHash(string targetLang, string text)
 {
@@ -584,7 +870,7 @@ static string ComputeTranslationHash(string targetLang, string text)
     return Convert.ToHexString(bytes);
 }
 
-// POST: /api/translate (Auto-Translate konten dinamis ID -> EN-US dengan cache RAM + PostgreSQL)
+// POST: /api/translate (Dilindungi Rate Limiter anti-spam kuota LLM)
 app.MapPost("/api/translate", async (
     ApplicationDbContext db,
     IMemoryCache cache,
@@ -594,7 +880,7 @@ app.MapPost("/api/translate", async (
     var targetLang = string.IsNullOrWhiteSpace(req.TargetLang) ? "en-US" : req.TargetLang.Trim();
     var uniqueTexts = (req.Texts ?? Array.Empty<string>())
         .Select(t => (t ?? "").Trim())
-        .Where(t => !string.IsNullOrWhiteSpace(t))
+        .Where(t => !string.IsNullOrWhiteSpace(t) && t.Length <= 2000)
         .Distinct(StringComparer.Ordinal)
         .Take(40)
         .ToList();
@@ -605,7 +891,6 @@ app.MapPost("/api/translate", async (
 
     var missingAfterRam = new List<(string Text, string Hash)>();
 
-    // 1. Cek RAM cache terlebih dahulu (0ms)
     foreach (var txt in uniqueTexts)
     {
         var hash = ComputeTranslationHash(targetLang, txt);
@@ -622,35 +907,34 @@ app.MapPost("/api/translate", async (
     if (missingAfterRam.Count == 0)
         return Results.Ok(new { translations = result });
 
-    // 2. Cek tabel TranslationCache di PostgreSQL
     var missingAfterDb = new List<(string Text, string Hash)>();
     try
     {
-        var conn = db.Database.GetDbConnection();
+        var conn = (NpgsqlConnection)db.Database.GetDbConnection();
         if (conn.State != ConnectionState.Open) await conn.OpenAsync();
 
-        using var ensureCmd = conn.CreateCommand();
-        ensureCmd.CommandText = @"
-            CREATE TABLE IF NOT EXISTS ""TranslationCache"" (
-                ""Hash"" text PRIMARY KEY,
-                ""TargetLang"" text NOT NULL DEFAULT 'en-US',
-                ""SourceText"" text NOT NULL DEFAULT '',
-                ""TranslatedText"" text NOT NULL DEFAULT '',
-                ""CreatedAt"" timestamp with time zone NOT NULL DEFAULT NOW()
-            );";
-        await ensureCmd.ExecuteNonQueryAsync();
+        var hashes = missingAfterRam.Select(x => x.Hash).ToArray();
+        var dbHits = new Dictionary<string, string>(StringComparer.Ordinal);
+
+        await using (var selCmd = new NpgsqlCommand(
+            @"SELECT ""Hash"", ""TranslatedText"" FROM ""TranslationCache"" WHERE ""Hash"" = ANY(@hashes);", conn))
+        {
+            selCmd.Parameters.AddWithValue("@hashes", hashes);
+            await using var reader = await selCmd.ExecuteReaderAsync();
+            while (await reader.ReadAsync())
+            {
+                var h = reader.GetString(0);
+                var trVal = reader.IsDBNull(1) ? "" : reader.GetString(1);
+                if (!string.IsNullOrWhiteSpace(trVal)) dbHits[h] = trVal;
+            }
+        }
 
         foreach (var item in missingAfterRam)
         {
-            using var selCmd = conn.CreateCommand();
-            selCmd.CommandText = @"SELECT ""TranslatedText"" FROM ""TranslationCache"" WHERE ""Hash"" = @hash LIMIT 1;";
-            AddParam(selCmd, "@hash", item.Hash);
-            var dbVal = (await selCmd.ExecuteScalarAsync())?.ToString();
-
-            if (!string.IsNullOrWhiteSpace(dbVal))
+            if (dbHits.TryGetValue(item.Hash, out var dbVal))
             {
-                result[item.Text] = dbVal!;
-                cache.Set($"tr::{item.Hash}", dbVal!, TimeSpan.FromHours(12));
+                result[item.Text] = dbVal;
+                cache.Set($"tr::{item.Hash}", dbVal, TimeSpan.FromHours(12));
             }
             else
             {
@@ -667,7 +951,6 @@ app.MapPost("/api/translate", async (
     if (missingAfterDb.Count == 0)
         return Results.Ok(new { translations = result });
 
-    // 3. Kelompokkan sisa teks yang belum ada di cache menjadi batch kecil (aman di bawah limit 1024 token)
     var batches = new List<List<(string Text, string Hash)>>();
     var currentBatch = new List<(string Text, string Hash)>();
     int currentChars = 0;
@@ -759,14 +1042,45 @@ app.MapPost("/api/translate", async (
     }
 
     return Results.Ok(new { translations = result });
-});
+}).RequireRateLimiting("translate-limit");
+
+// GET: /api/maps/resolve?url=https://maps.app.goo.gl/... (Khusus Admin — expand short link Google Maps)
+app.MapGet("/api/maps/resolve", async (string url) =>
+{
+    if (!Uri.TryCreate(url?.Trim(), UriKind.Absolute, out var uri) ||
+        (uri.Scheme != "https" && uri.Scheme != "http") ||
+        (!uri.Host.Equals("maps.app.goo.gl", StringComparison.OrdinalIgnoreCase) &&
+         !uri.Host.Equals("goo.gl", StringComparison.OrdinalIgnoreCase)))
+    {
+        return Results.BadRequest(new { message = "Hanya mendukung link pendek resmi Google Maps." });
+    }
+
+    try
+    {
+        using var handler = new HttpClientHandler { AllowAutoRedirect = false };
+        using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(5) };
+        using var req = new HttpRequestMessage(HttpMethod.Get, uri);
+        req.Headers.UserAgent.ParseAdd("Mozilla/5.0");
+
+        using var res = await client.SendAsync(req);
+        var expanded = res.Headers.Location?.ToString();
+        if (string.IsNullOrWhiteSpace(expanded))
+            return Results.Ok(new { resolvedUrl = url });
+
+        return Results.Ok(new { resolvedUrl = expanded });
+    }
+    catch
+    {
+        return Results.Ok(new { resolvedUrl = url });
+    }
+}).RequireAuthorization("AdminOrSuperAdmin");
 
 app.MapControllers();
 
 app.Run();
 
-public record AuthLoginDto(string Email, string Password, string? SessionToken);
-public record AuthSessionDto(string Email, string? SessionToken);
+public record AuthLoginDto(string Email = "", string Password = "");
+public record AuthSessionDto(string Email = "", string? SessionToken = null);
 public record UserAccountDto(
     string Id = "",
     string Name = "",
@@ -778,5 +1092,4 @@ public record UserAccountDto(
     string? Title = "Property Agent",
     string? CreatedAt = ""
 );
-
 public record TranslateBatchDto(string[] Texts, string? TargetLang = "en-US");

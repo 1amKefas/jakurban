@@ -53,29 +53,67 @@ export const getProjectCustomMap = (project) => {
 };
 
 /**
- * Mengekstrak URL Embed dan URL Eksternal Google Maps dari input:
- * - Kode HTML <iframe src="...">
- * - Link Google Maps Embed / Share URL
- * - Koordinat Lat, Long atau Alamat Titik Spesifik
+ * Memastikan URL eksternal hanya memakai protokol http:// atau https:// (blokir javascript:, data:, dll.).
  */
+export const sanitizeExternalUrl = (rawUrl = '') => {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.href;
+    }
+  } catch {
+    // URL tidak valid
+  }
+  return '';
+};
+
+/**
+ * Mengamankan URL gambar sebelum dipasang ke CSS background-image: url("...").
+ */
+export const escapeCssUrl = (rawUrl = '') => {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed) return '';
+  if (!/^https?:\/\//i.test(trimmed) && !/^data:image\/(png|jpeg|jpg|webp);base64,/i.test(trimmed)) {
+    return '';
+  }
+  return trimmed.replace(/["'\\\r\n()]/g, encodeURIComponent);
+};
+
+const isTrustedGoogleMapsEmbedUrl = (urlStr) => {
+  try {
+    const parsed = new URL(urlStr);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+    const host = parsed.hostname.toLowerCase();
+    const isGoogleHost = host === 'maps.google.com' || host === 'www.google.com' || host === 'google.com';
+    if (!isGoogleHost) return false;
+    return (
+      parsed.pathname.startsWith('/maps/embed') ||
+      (parsed.pathname.startsWith('/maps') && parsed.searchParams.get('output') === 'embed')
+    );
+  } catch {
+    return false;
+  }
+};
+
 export const resolveExactMapUrls = (rawExactInput = '', fallbackQuery = '') => {
   const trimmed = String(rawExactInput || '').trim();
   const cleanFallback = encodeURIComponent(String(fallbackQuery || 'Jakarta').trim());
+  const defaultResult = {
+    exactLocation: '',
+    mapEmbedUrl: `https://maps.google.com/maps?q=${cleanFallback}&t=&z=15&ie=UTF8&iwloc=&output=embed`,
+    mapUrl: `https://www.google.com/maps/search/?api=1&query=${cleanFallback}`
+  };
 
-  if (!trimmed) {
-    return {
-      exactLocation: '',
-      mapEmbedUrl: `https://maps.google.com/maps?q=${cleanFallback}&t=&z=15&ie=UTF8&iwloc=&output=embed`,
-      mapUrl: `https://www.google.com/maps/search/?api=1&query=${cleanFallback}`
-    };
-  }
+  if (!trimmed) return defaultResult;
 
   // 1. Jika Admin menempelkan tag <iframe ... src="...">
   const iframeSrcMatch = trimmed.match(/src=["']([^"']+)["']/i);
   const extractedValue = iframeSrcMatch ? iframeSrcMatch[1].trim() : trimmed;
 
-  // 2. Jika sudah berupa URL embed Google Maps
-  if (/google\.com\/maps\/embed|output=embed/i.test(extractedValue)) {
+  // 2. Hanya izinkan URL embed resmi dari host google.com / maps.google.com
+  if (isTrustedGoogleMapsEmbedUrl(extractedValue)) {
     return {
       exactLocation: trimmed,
       mapEmbedUrl: extractedValue,
@@ -83,17 +121,18 @@ export const resolveExactMapUrls = (rawExactInput = '', fallbackQuery = '') => {
     };
   }
 
-  // 3. Jika berupa URL Google Maps biasa (misal link share lokasi atau koordinat di URL)
-  if (/^https?:\/\//i.test(extractedValue)) {
-    const coordMatch = extractedValue.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/);
-    const placeMatch = extractedValue.match(/\/place\/([^/?#]+)/i);
-    const qParamMatch = extractedValue.match(/[?&](?:q|query)=([^&#]+)/i);
+  // 3. Jika berupa URL http(s) Google Maps share link
+  const safeHttpUrl = sanitizeExternalUrl(extractedValue);
+  if (safeHttpUrl) {
+    const coordMatch = safeHttpUrl.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/);
+    const placeMatch = safeHttpUrl.match(/\/place\/([^/?#]+)/i);
+    const qParamMatch = safeHttpUrl.match(/[?&](?:q|query)=([^&#]+)/i);
 
     let embedQuery = cleanFallback;
     if (coordMatch) {
       embedQuery = encodeURIComponent(`${coordMatch[1]},${coordMatch[2]}`);
     } else if (qParamMatch) {
-      embedQuery = qParamMatch[1];
+      embedQuery = encodeURIComponent(decodeURIComponent(qParamMatch[1]));
     } else if (placeMatch) {
       embedQuery = encodeURIComponent(decodeURIComponent(placeMatch[1].replace(/\+/g, ' ')));
     }
@@ -101,7 +140,7 @@ export const resolveExactMapUrls = (rawExactInput = '', fallbackQuery = '') => {
     return {
       exactLocation: trimmed,
       mapEmbedUrl: `https://maps.google.com/maps?q=${embedQuery}&t=&z=17&ie=UTF8&iwloc=&output=embed`,
-      mapUrl: extractedValue
+      mapUrl: safeHttpUrl
     };
   }
 
@@ -113,6 +152,7 @@ export const resolveExactMapUrls = (rawExactInput = '', fallbackQuery = '') => {
     mapUrl: `https://www.google.com/maps/search/?api=1&query=${encodedExact}`
   };
 };
+
 
 /**
  * Membersihkan sintaks markdown/rich-text untuk tampilan kartu singkat (PropertyCard).
@@ -156,16 +196,17 @@ export const parseSmartRupiahNumber = (rawValue) => {
   if (!str) return 0;
 
   const lower = str.toLowerCase();
-  const hasBillion = /\b(miliar|milyar|billion|m)\b/i.test(lower);
-  const hasMillion = /\b(juta|million|jt)\b/i.test(lower);
+  // Tangkap nominal + satuan (termasuk tanpa spasi seperti "500jt" / "1.5M") tanpa salah tangkap "m²" / "m2"
+  const unitMatch = lower.match(
+    /(\d+(?:[.,]\d+)?)\s*(miliar|milyar|billion|juta|million|jt|m|b)(?![a-z²2])/i
+  );
 
-  if (hasBillion || hasMillion) {
-    const numMatch = lower.match(/(\d+(?:[.,]\d+)?)/);
-    if (numMatch) {
-      const normalizedFloat = parseFloat(numMatch[1].replace(',', '.'));
-      if (!Number.isNaN(normalizedFloat)) {
-        return Math.round(normalizedFloat * (hasBillion ? 1000000000 : 1000000));
-      }
+  if (unitMatch) {
+    const normalizedFloat = parseFloat(unitMatch[1].replace(',', '.'));
+    const unit = unitMatch[2].toLowerCase();
+    if (!Number.isNaN(normalizedFloat)) {
+      const isBillion = unit === 'miliar' || unit === 'milyar' || unit === 'billion' || unit === 'm' || unit === 'b';
+      return Math.round(normalizedFloat * (isBillion ? 1000000000 : 1000000));
     }
   }
 
@@ -225,6 +266,24 @@ export const formatPublicLocation = (rawLocation = '') => {
     .filter((part) => part && !/^kel(\.|urahan)?\s+/i.test(part))
     .join(', ');
   return translateJakartaRegion(cleaned || rawLocation);
+};
+
+/**
+ * Membersihkan format lokasi untuk disimpan ke PostgreSQL (selalu baku Bahasa Indonesia,
+ * tidak ikut berubah jadi "South Jakarta" ketika Admin menyimpan di mode EN-US).
+ */
+export const cleanLocationForStorage = (rawLocation = '') => {
+  if (!rawLocation || typeof rawLocation !== 'string') return '';
+  return rawLocation
+    .split(',')
+    .map((part) => part.trim().replace(/^kec(\.|amatan)?\s+/i, ''))
+    .filter((part) => part && !/^kel(\.|urahan)?\s+/i.test(part))
+    .join(', ')
+    .replace(/South Jakarta/gi, 'Jakarta Selatan')
+    .replace(/Central Jakarta/gi, 'Jakarta Pusat')
+    .replace(/West Jakarta/gi, 'Jakarta Barat')
+    .replace(/East Jakarta/gi, 'Jakarta Timur')
+    .replace(/North Jakarta/gi, 'Jakarta Utara');
 };
 
 const calcMinMaxText = (values, fallbackVal = '-') => {
@@ -343,10 +402,12 @@ export const formatProjectForApi = (p) => {
   return {
     id: isValidGuid(p.id) ? p.id : undefined,
     name: p.name || 'Project Baru',
-    location: formatPublicLocation(p.location || ''),
+    location: cleanLocationForStorage(p.location || ''),
+    exactLocation: String(p.exactLocation || '').trim(),
+    electricity: Number(p.electricity) > 0 ? Number(p.electricity) : 2200,
     description: p.description || '',
     photos: extractPhotos(p),
-    videos: Array.isArray(p.videos) ? p.videos : [],
+    videos: [],
     properties: unitsSource.map((u) => ({
       id: isValidGuid(u.id) ? u.id : undefined,
       unitCode: `${String(u.unitCode || u.name || 'Unit').replace(/\|CP:\d+/, '')}|CP:${Number(u.carport ?? 0)}`,
@@ -359,14 +420,13 @@ export const formatProjectForApi = (p) => {
       baths: parseInt(u.baths, 10) || 0,
       description: u.description || '',
       photos: Array.isArray(u.photos) ? u.photos : [],
-      videos: Array.isArray(u.videos) ? u.videos : []
+      videos: []
     }))
   };
 };
 
 export const normalizeProjectFromApi = (p) => {
   const photos = p.photos || p.Photos || (p.img || p.Img ? [p.img || p.Img] : []);
-  const videos = p.videos || p.Videos || [];
   const rawUnits = p.properties || p.Properties || p.units || p.Units || [];
 
   const units = rawUnits.map((u) => {
@@ -388,22 +448,26 @@ export const normalizeProjectFromApi = (p) => {
       status: u.status ?? u.Status ?? 'Tersedia',
       description: u.description ?? u.Description ?? '',
       photos: u.photos ?? u.Photos ?? [],
-      videos: u.videos ?? u.Videos ?? []
+      videos: []
     };
   });
 
   const firstUnit = units[0];
   const projectName = p.name ?? p.Name ?? '';
+  const dbExactLocation = String(p.exactLocation ?? p.ExactLocation ?? '').trim();
+  const dbElectricity = Number(p.electricity ?? p.Electricity ?? 2200) || 2200;
 
   return computeProjectSummary({
     id: p.id ?? p.Id,
     name: projectName,
     cluster: projectName || p.cluster || '',
-    location: formatPublicLocation(p.location ?? p.Location ?? ''),
+    location: cleanLocationForStorage(p.location ?? p.Location ?? ''),
+    exactLocation: dbExactLocation || undefined,
+    electricity: dbElectricity,
     description: p.description ?? p.Description ?? '',
     img: photos[0] || p.img || p.Img || DEFAULT_COVER_IMG,
     photos,
-    videos,
+    videos: [],
     units,
     beds: firstUnit ? firstUnit.beds : Number(p.beds ?? 0),
     baths: firstUnit ? firstUnit.baths : Number(p.baths ?? 0),
@@ -413,27 +477,58 @@ export const normalizeProjectFromApi = (p) => {
   });
 };
 
-/* Membaca pesan error detail dari response JSON ASP.NET Core (ModelValidation / ProblemDetails).*/
-const parseApiError = async (res, prefix) => {
-  const errorBody = await res.json().catch(() => null);
-  const msg = errorBody?.errors
-    ? JSON.stringify(errorBody.errors)
-    : errorBody?.title || res.statusText;
-  throw new Error(`${prefix} (${res.status}): ${msg}`);
+const getActiveSessionToken = () => {
+  try {
+    const rawUser = localStorage.getItem('jakurban_current_user');
+    if (!rawUser) return '';
+    const parsed = JSON.parse(rawUser);
+    const token = String(parsed?.sessionToken || '').trim();
+    if (!token || token.startsWith('local-')) return '';
+    return token;
+  } catch {
+    return '';
+  }
 };
 
-/* Helper HTTP terpusat untuk menghindari duplikasi boilerplate fetch() di seluruh endpoint apiService. */
-const requestApi = async (path, { method = 'GET', body, errorPrefix, detailedError = false } = {}) => {
-  const options = { method };
-  if (body !== undefined) {
-    options.headers = { 'Content-Type': 'application/json' };
-    options.body = JSON.stringify(body);
+const buildAuthHeaders = (extraHeaders = {}) => {
+  const token = getActiveSessionToken();
+  const headers = { ...extraHeaders };
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+    headers['X-Session-Token'] = token;
   }
+  return headers;
+};
+
+/* Membaca pesan error detail dari response JSON ASP.NET Core / Minimal API. */
+const parseApiError = async (res, prefix) => {
+  const errorBody = await res.json().catch(() => null);
+  const msg = errorBody?.message
+    ? errorBody.message
+    : errorBody?.errors
+    ? JSON.stringify(errorBody.errors)
+    : errorBody?.title || res.statusText;
+  const err = new Error(`${prefix} (${res.status}): ${msg}`);
+  err.status = res.status;
+  throw err;
+};
+
+/* Helper HTTP terpusat dengan header otorisasi otomatis. */
+const requestApi = async (path, { method = 'GET', body, errorPrefix, detailedError = false } = {}) => {
+  const headers = buildAuthHeaders(body !== undefined ? { 'Content-Type': 'application/json' } : {});
+  const options = {
+    method,
+    headers,
+    body: body !== undefined ? JSON.stringify(body) : undefined
+  };
 
   const res = await fetch(`${API_BASE_URL}${path}`, options);
   if (!res.ok) {
     if (detailedError) await parseApiError(res, errorPrefix);
-    throw new Error(`${errorPrefix} (${res.status})`);
+    const errorBody = await res.json().catch(() => null);
+    const err = new Error(errorBody?.message || `${errorPrefix} (${res.status})`);
+    err.status = res.status;
+    throw err;
   }
   return res;
 };
@@ -534,6 +629,7 @@ export const apiService = {
     try {
       const res = await fetch(`${API_BASE_URL}/media/upload`, {
         method: 'POST',
+        headers: buildAuthHeaders(),
         body: formData
       });
 
@@ -579,7 +675,10 @@ export const apiService = {
     });
 
     if (!res.ok || !res.body) {
-      throw new Error(`Gagal membuka stream AI (${res.status})`);
+      const errBody = await res.json().catch(() => null);
+      const err = new Error(errBody?.reply || errBody?.message || `Gagal membuka stream AI (${res.status})`);
+      err.status = res.status;
+      throw err;
     }
 
     const reader = res.body.getReader();
@@ -658,7 +757,15 @@ export const apiService = {
     return await res.json();
   },
 
-  /** Mengambil daftar akun tim dari PostgreSQL agar tersinkronisasi di semua browser. */
+  /** Mengambil daftar publik kontak referral agent (TANPA email & password). */
+  async getPublicAgents() {
+    const res = await requestApi('/auth/agents', {
+      errorPrefix: 'Gagal memuat kontak agen'
+    });
+    return await res.json();
+  },
+
+  /** Mengambil daftar akun tim (Khusus SUPER_ADMIN dengan token valid). */
   async getAccounts() {
     const res = await requestApi('/auth/accounts', {
       errorPrefix: 'Gagal memuat daftar akun'
@@ -666,7 +773,7 @@ export const apiService = {
     return await res.json();
   },
 
-  /** Login dengan skema Last-In Wins (mengambil alih sesi aktif & mengeluarkan perangkat lama). */
+  /** Login dengan skema Last-In Wins + PBKDF2 di server. */
   async loginAccount(email, password) {
     const res = await fetch(`${API_BASE_URL}/auth/login`, {
       method: 'POST',
@@ -682,7 +789,7 @@ export const apiService = {
     return data;
   },
 
-  /** Mengecek apakah token sesi di browser ini masih menjadi sesi terakhir yang sah di server. */
+  /** Mengecek validitas token sesi & role aktual dari server. */
   async sendSessionHeartbeat(email, sessionToken) {
     const res = await fetch(`${API_BASE_URL}/auth/heartbeat`, {
       method: 'POST',
@@ -690,11 +797,13 @@ export const apiService = {
       body: JSON.stringify({ email, sessionToken })
     });
     if (res.status === 401) return { valid: false, kicked: true };
-    return { valid: res.ok, kicked: false };
+    const data = await res.json().catch(() => ({}));
+    return { valid: res.ok, kicked: false, role: data?.role || null };
   },
 
   /** Melepaskan token sesi di server saat pengguna klik Logout. */
   async logoutAccount(email, sessionToken) {
+    if (!email || !sessionToken) return;
     await fetch(`${API_BASE_URL}/auth/logout`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -703,21 +812,23 @@ export const apiService = {
     }).catch(() => {});
   },
 
-  /** Menyimpan atau memperbarui kredensial akun tim di PostgreSQL. */
+  /** Menyimpan atau memperbarui kredensial akun tim (Khusus SUPER_ADMIN). */
   async saveAccount(accountPayload) {
     const res = await requestApi('/auth/accounts', {
       method: 'POST',
       body: accountPayload,
-      errorPrefix: 'Gagal menyimpan akun'
+      errorPrefix: 'Gagal menyimpan akun',
+      detailedError: true
     });
     return await res.json();
   },
 
-  /** Menghapus kredensial akun tim dari PostgreSQL. */
+  /** Menghapus kredensial akun tim (Khusus SUPER_ADMIN). */
   async deleteAccount(id) {
     await requestApi(`/auth/accounts/${encodeURIComponent(id)}`, {
       method: 'DELETE',
-      errorPrefix: 'Gagal menghapus akun'
+      errorPrefix: 'Gagal menghapus akun',
+      detailedError: true
     });
     return true;
   },
@@ -749,6 +860,54 @@ export const apiService = {
       method: 'POST',
       body: { texts, targetLang },
       errorPrefix: 'Gagal menerjemahkan konten'
+    });
+    return await res.json();
+  },
+
+  /** Mengambil log aktivitas tim dari PostgreSQL (RBAC diterapkan di server). */
+  async getActivityLogs() {
+    const res = await requestApi('/telemetry/logs', {
+      errorPrefix: 'Gagal memuat log aktivitas'
+    });
+    return await res.json();
+  },
+
+  /** Mencatat log aktivitas baru ke PostgreSQL (identitas actor diambil dari token sesi). */
+  async createActivityLog(logPayload) {
+    const res = await requestApi('/telemetry/logs', {
+      method: 'POST',
+      body: logPayload,
+      errorPrefix: 'Gagal mencatat log aktivitas'
+    });
+    return await res.json();
+  },
+
+  /** Mengambil analitik kunjungan & klik real-time dari PostgreSQL. */
+  async getAnalytics() {
+    const res = await requestApi('/telemetry/analytics', {
+      errorPrefix: 'Gagal memuat analitik'
+    });
+    return await res.json();
+  },
+
+  /** Mencatat kunjungan katalog, klik proyek/unit, atau interaksi chat pengunjung publik. */
+  async trackMetric(type, key = '') {
+    try {
+      await fetch(`${API_BASE_URL}/telemetry/track`, {
+        method: 'POST',
+        headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ type, key }),
+        keepalive: true
+      });
+    } catch {
+      // Abaikan jika offline sesaat agar tidak mengganggu navigasi pengunjung
+    }
+  },
+
+  /** Memperluas link pendek maps.app.goo.gl menjadi URL penuh berisi koordinat. */
+  async resolveShortMapUrl(shortUrl) {
+    const res = await requestApi(`/maps/resolve?url=${encodeURIComponent(shortUrl)}`, {
+      errorPrefix: 'Gagal membaca koordinat link Google Maps'
     });
     return await res.json();
   }

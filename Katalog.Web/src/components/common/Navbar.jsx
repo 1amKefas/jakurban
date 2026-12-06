@@ -76,7 +76,9 @@ export default function Navbar(props) {
                       onClick={(event) => {
                         event.stopPropagation();
                         setIsLangOpen(false);
-                        setLangAndRefresh(lang.code);
+                        if (getLang() !== lang.code) {
+                          setLangAndRefresh(lang.code);
+                        }
                       }}
                     >
                       {lang.label}

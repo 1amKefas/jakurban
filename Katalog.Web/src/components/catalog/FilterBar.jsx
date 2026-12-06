@@ -1,4 +1,4 @@
-import { createSignal, For } from 'solid-js';
+import { For } from 'solid-js';
 import { t } from '../../utils/i18n';
 import { formatPublicLocation } from '../../services/api';
 
@@ -25,16 +25,16 @@ const SORT_OPTIONS = [
 ];
 
 export default function FilterBar(props) {
-  const [selectedLocation, setSelectedLocation] = createSignal('');
-  const [selectedPriceRange, setSelectedPriceRange] = createSignal('Semua');
-  const [selectedSort, setSelectedSort] = createSignal('Terbaru');
+  const currentLocation = () => props.filters?.location ?? '';
+  const currentPriceRange = () => props.filters?.priceRange || 'Semua';
+  const currentSort = () => props.filters?.sort || 'Terbaru';
 
-  const applyFilterChange = (setter, value) => {
-    setter(value);
+  const emitChange = (patch) => {
     props.onFilter?.({
-      location: selectedLocation(),
-      priceRange: selectedPriceRange(),
-      sort: selectedSort()
+      location: currentLocation(),
+      priceRange: currentPriceRange(),
+      sort: currentSort(),
+      ...patch
     });
   };
 
@@ -50,8 +50,8 @@ export default function FilterBar(props) {
         <select
           id="filter-location"
           class="filter-select"
-          value={selectedLocation()}
-          onInput={(e) => applyFilterChange(setSelectedLocation, e.currentTarget.value)}
+          value={currentLocation()}
+          onInput={(e) => emitChange({ location: e.currentTarget.value })}
         >
           <option value="">{t('filterAllLocations')}</option>
           <For each={locationList()}>
@@ -67,8 +67,8 @@ export default function FilterBar(props) {
             {(price) => (
               <button
                 type="button"
-                class={`price-chip ${selectedPriceRange() === price.value ? 'active' : ''}`}
-                onClick={() => applyFilterChange(setSelectedPriceRange, price.value)}
+                class={`price-chip ${currentPriceRange() === price.value ? 'active' : ''}`}
+                onClick={() => emitChange({ priceRange: price.value })}
               >
                 {t(price.labelKey)}
               </button>
@@ -82,8 +82,8 @@ export default function FilterBar(props) {
         <select
           id="filter-sort"
           class="filter-select"
-          value={selectedSort()}
-          onInput={(e) => applyFilterChange(setSelectedSort, e.currentTarget.value)}
+          value={currentSort()}
+          onInput={(e) => emitChange({ sort: e.currentTarget.value })}
         >
           <For each={SORT_OPTIONS}>
             {(opt) => <option value={opt.value}>{t(opt.labelKey)}</option>}
