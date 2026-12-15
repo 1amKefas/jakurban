@@ -120,7 +120,7 @@ export default function Hero(props) {
                 type="button"
                 class="hero-bb-arrow"
                 onClick={prevBillboard}
-                aria-label="L('Billboard Sebelumnya', 'Previous Billboard')"
+                aria-label={L('Billboard Sebelumnya', 'Previous Billboard', 'Billboard Sebelumnya')}
               >
                 ‹
               </button>
@@ -140,7 +140,7 @@ export default function Hero(props) {
                 type="button"
                 class="hero-bb-arrow"
                 onClick={nextBillboard}
-                aria-label="L('Billboard Berikutnya', 'Next Billboard')"
+                aria-label={L('Billboard Berikutnya', 'Next Billboard', 'Billboard Seterusnya')}
               >
                 ›
               </button>

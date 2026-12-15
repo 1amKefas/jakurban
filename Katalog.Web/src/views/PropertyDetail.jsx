@@ -4,7 +4,7 @@ import { DEFAULT_COVER_IMG } from '../constants/defaultData';
 import { getStatusColor } from '../utils/formatters';
 import { formatPublicLocation } from '../services/api';
 import KprSimulator from '../components/catalog/KprSimulator';
-import { t, isEn, getActiveAgentContact, translateStatus } from '../utils/i18n';
+import { L, t, isEn, getActiveAgentContact, translateStatus } from '../utils/i18n';
 import { tr } from '../utils/autoTranslate';
 import { escapeCssUrl } from '../services/api';
 
@@ -395,11 +395,11 @@ export default function PropertyDetail(props) {
               </h3>
               <RichTextContent
                 text={tr(property().description)}
-                fallback={
-                  isEn()
-                    ? 'Exclusive residential cluster in a strategic Jakarta location with integrated facilities.'
-                    : 'Hunian eksklusif dengan lokasi strategis dan fasilitas kawasan terpadu.'
-                }
+                fallback={L(
+                  'Hunian eksklusif dengan lokasi strategis dan fasilitas kawasan terpadu.',
+                  'Exclusive residential cluster in a strategic Jakarta location with integrated facilities.',
+                  'Kediaman eksklusif di lokasi strategik Jakarta dengan kemudahan bersepadu.'
+                )}
               />
 
               <div class="units-section">
@@ -461,8 +461,8 @@ export default function PropertyDetail(props) {
                             </th>
                             <th
                               class="th-icon-only"
-                              title={isEn() ? 'Building Area' : 'Luas Bangunan'}
-                              aria-label={isEn() ? 'Building Area' : 'Luas Bangunan'}
+                              title={L('Luas Bangunan', 'Building Area', 'Keluasan Binaan')}
+                              aria-label={L('Luas Bangunan', 'Building Area', 'Keluasan Binaan')}
                             >
                               <span class="units-ic"><Icons.BuildingArea /></span>
                             </th>
@@ -584,21 +584,23 @@ export default function PropertyDetail(props) {
               initialPrice: units()[0]?.rawPrice || property().priceNum || 900000000,
               isUnitLocked: false
             }}
-            description={
-              isEn()
-                ? `Contact our official marketing agent for unit availability and site visit schedules at ${property().name}.`
-                : `Silakan hubungi agen pemasaran resmi kami untuk informasi ketersediaan dan jadwal kunjungan lokasi ${property().name}.`
-            }
-            waMessage={
-              isEn()
-                ? `Hello, I am interested in ${property().name} (${publicLocation()}). Could you share the details?`
-                : `Halo, saya tertarik dengan project ${property().name} di ${publicLocation()}. Boleh minta info detailnya?`
-            }
+            description={L(
+              `Silakan hubungi agen pemasaran resmi kami untuk informasi ketersediaan dan jadwal kunjungan lokasi ${property().name}.`,
+              `Contact our official marketing agent for unit availability and site visit schedules at ${property().name}.`,
+              `Hubungi ejen pemasaran rasmi kami untuk status ketersediaan dan jadual lawatan tapak ${property().name}.`
+            )}
+            waMessage={L(
+              `Halo, saya tertarik dengan project ${property().name} di ${publicLocation()}. Boleh minta info detailnya?`,
+              `Hello, I am interested in ${property().name} (${publicLocation()}). Could you share the details?`,
+              `Hai, saya berminat dengan projek ${property().name} (${publicLocation()}). Boleh kongsikan maklumat lanjut?`
+            )}
             aiButtonLabel={t('askJakBtn')}
             onAskAi={() => {
-              const prompt = isEn()
-                ? `Please show me available units and mortgage simulation (30% DP) at ${property().name} (${publicLocation()})`
-                : `Saya ingin tahu detail unit yang tersedia beserta simulasi KPR (DP 30%) di ${property().name} (${publicLocation()})`;
+              const prompt = L(
+                `Saya ingin tahu detail unit yang tersedia beserta simulasi KPR (DP 30%) di ${property().name} (${publicLocation()})`,
+                `Please show me available units and mortgage simulation (30% DP) at ${property().name} (${publicLocation()})`,
+                `Sila tunjukkan unit tersedia dan simulasi ansuran bulanan (DP 30%) di ${property().name} (${publicLocation()})`
+              );
               if (props.onAskChatbot) {
                 props.onAskChatbot(prompt);
               } else {

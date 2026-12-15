@@ -302,7 +302,7 @@ public class OpenAiEmbeddingService : IEmbeddingService
 
         if (history != null)
         {
-            foreach (var turn in history.TakeLast(6))
+            foreach (var turn in history.TakeLast(10))
             {
                 if (string.IsNullOrWhiteSpace(turn.Content)) continue;
                 messages.Add(new
@@ -323,7 +323,7 @@ public class OpenAiEmbeddingService : IEmbeddingService
         if (history != null)
         {
             string? lastRole = null;
-            foreach (var turn in history.TakeLast(6))
+            foreach (var turn in history.TakeLast(10))
             {
                 if (string.IsNullOrWhiteSpace(turn.Content)) continue;
                 var mappedRole = turn.Role == "user" ? "user" : "model";
@@ -425,7 +425,7 @@ public class OpenAiEmbeddingService : IEmbeddingService
             {
                 ["temperature"] = 0.45,
                 ["topP"] = 0.9,
-                ["maxOutputTokens"] = 1024
+                ["maxOutputTokens"] = 8192
             };
 
             if ((modelName.Contains("2.5", StringComparison.OrdinalIgnoreCase) ||

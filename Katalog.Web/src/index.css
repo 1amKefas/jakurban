@@ -3478,3 +3478,21 @@ body {
   color: #334155;
   white-space: pre-line;
 }
+
+.currency-code-pill,
+.lang-code-pill {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+}
+
+.currency-dropdown {
+  width: 140px;
+}
+
+@media (max-width: 768px) {
+  .currency-code-pill,
+  .lang-code-pill {
+    font-size: 12px;
+  }
+}

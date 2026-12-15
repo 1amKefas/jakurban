@@ -1,10 +1,12 @@
 import { createSignal } from 'solid-js';
-import { isEn } from './i18n';
+import { getLang } from './i18n';
 import { apiService } from '../services/api';
 
-const TR_CACHE_KEY = 'jakurban_auto_translate_en_us_v1';
+const activeLang = getLang();
+const TR_CACHE_KEY = `jakurban_auto_translate_${activeLang}_v1`;
 
 const loadLocalCache = () => {
+  if (activeLang === 'id') return {};
   try {
     const raw = localStorage.getItem(TR_CACHE_KEY);
     return raw ? JSON.parse(raw) : {};
@@ -15,6 +17,7 @@ const loadLocalCache = () => {
 
 const MAX_CACHE_ENTRIES = 400;
 const saveLocalCache = (mapObj) => {
+  if (activeLang === 'id') return;
   try {
     const entries = Object.entries(mapObj || {});
     const trimmed =
@@ -35,14 +38,15 @@ let flushTimer = null;
 let isFlushing = false;
 
 const flushPendingTranslations = async () => {
-  if (isFlushing || pendingQueue.size === 0) return;
+  if (isFlushing || pendingQueue.size === 0 || activeLang === 'id') return;
   isFlushing = true;
 
-  const batch = Array.from(pendingQueue).slice(0, 30);
+  const batch = Array.from(pendingQueue).slice(0, 12);
   batch.forEach((txt) => pendingQueue.delete(txt));
+  const targetApiLang = activeLang === 'ms' ? 'ms-MY' : 'en-US';
 
   try {
-    const data = await apiService.translateTexts(batch, 'en-US');
+    const data = await apiService.translateTexts(batch, targetApiLang);
     const incoming = data?.translations;
     if (incoming && typeof incoming === 'object' && Object.keys(incoming).length > 0) {
       setTranslationMap((prev) => {
@@ -71,17 +75,11 @@ const scheduleTranslation = (cleanText) => {
   flushTimer = setTimeout(flushPendingTranslations, 60);
 };
 
-/**
- * Helper reaktif untuk menerjemahkan teks dinamis (CMS Homepage, deskripsi proyek & unit).
- * - Jika bahasa aktif adalah ID: langsung mengembalikan teks asli (0 overhead).
- * - Jika bahasa aktif adalah EN-US: membaca dari cache reaktif, atau mengantrekan batch ke backend.
- */
 export const tr = (rawText) => {
   const text = String(rawText ?? '');
-  if (!isEn()) return text;
+  if (activeLang === 'id') return text;
 
   const clean = text.trim();
-  // Lewati teks kosong, angka/simbol saja (misal "15+", "100%", "24/7"), atau URL
   if (!clean || !/[a-zA-Z]/.test(clean) || /^https?:\/\/\S+$/i.test(clean)) {
     return text;
   }

@@ -12,17 +12,19 @@ export const DEFAULT_OFFICE_WA = {
 export const getLang = () => {
   try {
     const saved = localStorage.getItem(LANG_STORAGE_KEY);
-    return saved === 'en' ? 'en' : 'id';
+    return saved === 'en' || saved === 'ms' ? saved : 'id';
   } catch {
     return 'id';
   }
 };
 
 export const isEn = () => getLang() === 'en';
-export const L = (idText, enText) => (isEn() ? enText : idText);
+export const isMs = () => getLang() === 'ms';
+export const L = (idText, enText, msText = idText) =>
+  isEn() ? enText : isMs() ? msText : idText;
 
 export const setLangAndRefresh = (nextLang) => {
-  const normalized = nextLang === 'en' ? 'en' : 'id';
+  const normalized = nextLang === 'en' || nextLang === 'ms' ? nextLang : 'id';
   try {
     localStorage.setItem(LANG_STORAGE_KEY, normalized);
   } catch {
@@ -131,12 +133,24 @@ export const buildAgentReferralUrl = (acc) => {
 
 export const translateStatus = (rawStatus = '') => {
   const s = String(rawStatus || '').trim();
+  if (isMs()) {
+    const mapMs = {
+      tersedia: 'Tersedia',
+      booking: 'Ditempah',
+      terjual: 'Terjual',
+      'sold out': 'Terjual',
+      sold: 'Terjual',
+      indent: 'Pra-Tempah'
+    };
+    return mapMs[s.toLowerCase()] || s || 'Tersedia';
+  }
   if (!isEn()) return s || 'Tersedia';
   const map = {
     tersedia: 'Available',
     booking: 'Reserved',
     terjual: 'Sold Out',
     'sold out': 'Sold Out',
+    sold: 'Sold Out',
     indent: 'Pre-Order'
   };
   return map[s.toLowerCase()] || s || 'Available';
@@ -407,6 +421,133 @@ const DICT = {
     loginPasswordInvalid: 'Incorrect password. Please check and try again.',
     loginSubmitBtn: 'Sign In to Dashboard', 
     loginPublicNote: 'Public visitors do not need an account to browse listings or consult.'
+  },
+  ms: {
+    activeAgentLabel: 'Ejen Pemasaran Rasmi:',
+    filterSortNewest: 'Terkini',
+    priceUnder500: '< Rp 500 Juta',
+    price500To1B: 'Rp 500 Juta - 1B',
+    price1BTo2B: 'Rp 1B - 2B',
+    priceOver2B: '> Rp 2B',
+    unitTypeSingle: 'Jenis Unit',
+    unitTypePlural: 'Jenis Unit',
+    chatNewConv: 'Perbualan Baharu',
+    chatCheckUnits: 'Semak Unit Tersedia',
+    chatCheckUnitsPrompt: 'Tunjukkan senarai projek dan unit yang tersedia sekarang dalam Bahasa Melayu',
+    chatKprSim: 'Simulasi Pembiayaan',
+    chatKprPrompt: 'Bagaimanakah pengiraan ansuran bulanan pembiayaan perumahan (KPR)?',
+    chatBackCatalog: 'Kembali ke Katalog',
+    chatQuickTitle: 'Soalan Pantas',
+    chatQuick1Label: 'Rumah 3 Bilik Tidur',
+    chatQuick1Prompt: 'Cadangkan rumah 3 bilik tidur yang masih tersedia di Jakarta',
+    chatQuick2Label: 'Kawasan Jakarta Selatan',
+    chatQuick2Prompt: 'Senarai projek hartanah di kawasan Jakarta Selatan',
+    chatQuick3Label: 'Rumah Keluarga Muda',
+    chatQuick3Prompt: 'Adakah rumah mampu milik untuk keluarga muda dalam anggaran RM?',
+    chatPrivateSession: 'Sesi Peribadi',
+    chatExit: 'Tutup',
+    chatCalcKpr: 'Kira Ansuran',
+    chatViewUnit: 'Lihat Unit',
+    chatThinking: 'Sedang berfikir...',
+    chatPlaceholder: 'Tanya lokasi, jenis unit, keluasan tanah, anggaran RM, atau ansuran...',
+    chatDisclaimer: 'Setiap sesi menggunakan UUID unik agar perbualan anda kekal peribadi dan tepat.',
+    chatGreeting: 'Selamat datang ke JakHome! Saya sedia membantu anda mencari kediaman idaman di Jakarta berserta anggaran mata wang semasa, simulasi pembiayaan (KPR), dan status unit terkini.',
+    footerTagline: 'Rakan dipercayai dalam mencari kediaman idaman anda di Jakarta. Membawakan hartanah eksklusif dengan ketelusan penuh dan kualiti terbaik.',
+    footerCompany: 'Syarikat',
+    footerAbout: 'Tentang Kami',
+    footerContact: 'Hubungi Kami',
+    footerServices: 'Perkhidmatan',
+    footerKprCalc: 'Kalkulator Pembiayaan',
+    footerGuide: 'Panduan Beli Rumah',
+    footerTerms: 'Terma & Syarat',
+    footerPrivacy: 'Dasar Privasi',
+    footerContactHeading: 'Hubungi Kami',
+    navCatalog: 'Katalog',
+    navDashboard: 'Dashboard',
+    navSignIn: 'Portal Ejen',
+    navSignOut: 'Log Keluar',
+    heroTitle: 'Temui Kediaman Moden Idaman Anda di Jakarta',
+    heroSubtitle: 'Katalog hartanah berpusat rasmi dengan pembantu AI pintar 24/7 untuk membantu anda memilih rumah dan mengira anggaran pembiayaan dengan tepat.',
+    searchPlaceholder: 'Cari mengikut lokasi, nama projek, atau jenis rumah...',
+    searchBtn: 'Cari Hartanah',
+    propertyListTitle: 'Senarai Hartanah',
+    searchResultFor: 'Hasil carian:',
+    resetSearch: 'Set Semula Carian',
+    noPropertyFound: 'Tiada hartanah ditemui',
+    noPropertySub: 'Cuba ubah penapis atau kata kunci carian anda.',
+    filterLocation: 'Lokasi:',
+    filterAllLocations: 'Semua Lokasi',
+    filterSort: 'Susun:',
+    filterSortDefault: 'Paling Relevan',
+    filterSortLowest: 'Harga Terendah',
+    filterSortHighest: 'Harga Tertinggi',
+    filterPrice: 'Julat Harga:',
+    filterAllPrices: 'Semua',
+    backToCatalog: 'Kembali ke Katalog',
+    backToProject: 'Kembali ke',
+    bedsLabel: 'Bilik Tidur',
+    bathsLabel: 'Bilik Air',
+    carportLabel: 'Parkir Kereta',
+    landAreaLabel: 'm² Keluasan Tanah',
+    buildAreaLabel: 'm² Keluasan Binaan',
+    electricityLabel: 'VA Elektrik',
+    propDescHeading: 'Penerangan Hartanah & Kawasan',
+    unitDescHeading: 'Spesifikasi & Penerangan Unit',
+    unitChoicesHeading: 'Pilihan Unit',
+    unitChoicesSub: 'jenis unit berdaftar di',
+    unitChoicesClickHint: 'klik unit untuk melihat foto & butiran',
+    tablePhoto: 'Foto',
+    tableUnit: 'Unit',
+    tableLand: 'Keluasan Tanah',
+    tableStatus: 'Status',
+    tablePrice: 'Harga',
+    viewUnitDetail: 'Lihat Butiran Unit',
+    prevBtn: 'Sebelumnya',
+    nextBtn: 'Seterusnya',
+    photoLabel: 'Foto',
+    videoLabel: 'Video',
+    ofLabel: 'daripada',
+    mapHeadingProp: 'Lokasi Hartanah',
+    mapHeadingUnit: 'Lokasi Unit & Kawasan',
+    openInGmaps: 'Buka di Google Maps',
+    contactUs: 'Hubungi Kami',
+    askJakBtn: 'Tanya Jak (AI)',
+    askKprBtn: 'Tanya AI Simulasi Ansuran',
+    kprTitle: 'Simulasi Pembiayaan (KPR)',
+    kprBankSubtitle: 'Kalkulator Anggaran Pembiayaan Hartanah',
+    kprSelectUnitLabel: 'Pilih Jenis Unit',
+    kprPropertyPrice: 'Harga Hartanah',
+    kprDownPayment: 'Wang Pendahuluan (DP)',
+    kprMinDpHint: 'Polisi syarikat: DP standard 30%',
+    kprProgramLabel: 'Pilihan Program Pembiayaan',
+    kprTenorLabel: 'Tempoh Pinjaman',
+    kprYears: 'Tahun',
+    kprSimulateBtn: 'Kira Simulasi',
+    kprResultHeading: 'Hasil Anggaran Ansuran Bulanan',
+    kprMonthlyInstallment: 'Anggaran Ansuran / Bulan',
+    kprLoanAmount: 'Jumlah Pinjaman',
+    kprDpAmount: 'Jumlah Wang Pendahuluan (DP)',
+    kprInterestRate: 'Kadar Faedah Rujukan',
+    kprDisclaimerBold: 'Penafian',
+    kprDisclaimerText: 'Angka di atas adalah anggaran sahaja. Hubungi ejen pemasaran kami untuk pengiraan rasmi bank rakan kongsi.',
+    logoutConfirmTitle: 'Sahkan Log Keluar',
+    logoutConfirmDesc: 'Adakah anda pasti mahu log keluar?',
+    cancelBtn: 'Batal',
+    confirmLogoutBtn: 'Ya, Log Keluar',
+    loginModalClose: 'Tutup',
+    loginTitle: 'Portal Ejen & Admin',
+    loginSubtitle: 'Log masuk menggunakan akaun rasmi ejen atau pentadbir berdaftar.',
+    loginEmailLabel: 'E-mel Rasmi',
+    loginEmailPlaceholder: 'nama@jakurban.com',
+    loginEmailInvalid: 'Gunakan format e-mel sah (contoh: nama@jakurban.com)',
+    loginEmailNotFound: 'E-mel ini tidak berdaftar sebagai ejen atau pentadbir.',
+    loginEmailValid: 'Format e-mel sah',
+    loginPasswordLabel: 'Kata Laluan',
+    loginPasswordLocked: 'Masukkan e-mel sah terlebih dahulu',
+    loginPasswordPlaceholder: 'Masukkan kata laluan',
+    loginPasswordInvalid: 'Kata laluan tidak sepadan. Sila semak semula.',
+    loginSubmitBtn: 'Masuk ke Dashboard',
+    loginPublicNote: 'Pelawat awam tidak perlu log masuk untuk melihat katalog atau berunding dengan AI.'
   }
 };
 

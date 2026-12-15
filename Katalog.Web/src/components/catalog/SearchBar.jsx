@@ -16,7 +16,7 @@ export default function SearchBar(props) {
   const resolvedPlaceholder = () => {
     const raw = String(props.placeholder || '').trim();
     if (!raw || raw === 'Lokasi, Nama Proyek, Harga ...') {
-      return L('Lokasi, Nama Proyek, Harga ...', 'Location, Project Name, Price ...');
+      return L('Lokasi, Nama Proyek, Harga ...', 'Location, Project Name, Price ...', 'Lokasi, Nama Projek, Harga ...');
     }
     return tr(raw);
   };

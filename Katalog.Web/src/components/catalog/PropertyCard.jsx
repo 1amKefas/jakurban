@@ -14,7 +14,7 @@ export default function PropertyCard(props) {
   const specItems = () => {
     const items = [
       { title: L('Rentang Kamar Tidur', 'Bedroom Range'), Icon: Icons.Bed, value: p().bedsRange || p().beds || '-' },
-      { title: L('Rentang Kamar Mandi', 'Bathroom Range'), Icon: Icons.Bath, value: p().bathsRange || p().baths || '-' }
+      { title: L('Rentang Kamar Mandi', 'Bathroom Range'), Icon: Icons.Bath, value: p().bathsRange || p().baths || '-' },
     ];
     if (p().carportRange) {
       items.push({ title: L('Rentang Carport', 'Carport Range'), Icon: Icons.Car, value: p().carportRange });
@@ -77,7 +77,7 @@ export default function PropertyCard(props) {
             <Show when={buildAreaText()}>
               <div class="card-area-row">
                 <span class="card-area-label">
-                  {isEn() ? 'Building Area' : 'Luas Bangunan'}:
+                  {L('Luas Bangunan', 'Building Area', 'Keluasan Binaan')}:
                 </span>
                 <span class="card-area-val">{buildAreaText()}</span>
               </div>

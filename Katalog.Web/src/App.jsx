@@ -17,6 +17,7 @@ import ModernShowcaseSection from './components/catalog/ModernShowcaseSection';
 import { captureAgentFromUrl, t } from './utils/i18n';
 import PromoPopup from './components/catalog/PromoPopup';
 import JakMascotTrigger from './components/common/JakMascotTrigger';
+import { getCurrency, getRates } from './utils/currency';
 import {
   DEFAULT_HOMEPAGE_CONFIG,
   HOMEPAGE_STORAGE_KEY,
@@ -410,8 +411,16 @@ function App() {
     }
   };
 
+  const publicClusters = createMemo(() => {
+    getCurrency();
+    getRates();
+    return (clusters() || []).map((c) =>
+      computeProjectSummary(c, { useSelectedCurrency: true })
+    );
+  });
+
   const selectedProperty = createMemo(() => {
-    const list = clusters() || [];
+    const list = publicClusters() || [];
     const targetId = selectedPropertyId();
     if (!targetId) return list[0] || null;
     return list.find((p) => String(p.id) === String(targetId)) || list[0] || null;
@@ -452,6 +461,7 @@ function App() {
   onMount(async () => {
     // Tangkap parameter referral agent (?agent=...) dari URL jika ada
     captureAgentFromUrl();
+    apiService.initExchangeRates();
 
     // Prioritaskan deep-link dari URL hash (#detail/..., #unit/.../..., #chatbot, #dashboard) jika ada
     const hashRoute = parseUrlHash();
@@ -695,7 +705,7 @@ function App() {
   };
 
   const filteredClusters = createMemo(() => {
-    let result = [...(clusters() || [])];
+    let result = [...(publicClusters() || [])];
     const q = searchQuery().toLowerCase();
     if (q) {
       result = result.filter(
@@ -812,7 +822,7 @@ function App() {
 
       setCurrentUser(loggedInAccount);
       setUser(loggedInAccount.role);
-      loadAdminTelemetry
+      loadAdminTelemetry();
       setShowLogin(false);
       setLoginError('');
 
@@ -876,8 +886,8 @@ function App() {
     setUser(null);
     setCurrentUser(null);
     setView('catalog');
-    setactivityLogs([]);
-    setanalytics(DEFAULT_ANALYTICS);
+    setActivityLogs([]);
+    setAnalytics(DEFAULT_ANALYTICS);
     updateAccounts([]);
   };
 

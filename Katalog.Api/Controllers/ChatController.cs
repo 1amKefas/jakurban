@@ -144,6 +144,7 @@ public class ChatController : ControllerBase
                     Id = p.Id,
                     Name = p.Name,
                     Location = p.Location,
+                    ExactLocation = p.ExactLocation,
                     Electricity = p.Electricity,
                     Description = p.Description,
                     CreatedAt = p.CreatedAt,
@@ -285,6 +286,53 @@ public class ChatController : ControllerBase
         return parts.Any() ? string.Join(", ", parts) : rawLocation.Trim();
     }
 
+    private static string FormatExactLocationForAi(string? exactLocation, string fallbackArea, string projectName = "")
+    {
+        if (string.IsNullOrWhiteSpace(exactLocation))
+        {
+            var fallbackQuery = $"{projectName} {fallbackArea}".Trim();
+            var fallbackUrl = $"https://www.google.com/maps/search/?api=1&query={Uri.EscapeDataString(fallbackQuery)}";
+            return $"Area {fallbackArea} — Link Google Maps: {fallbackUrl}";
+        }
+        var raw = exactLocation.Trim();
+
+        // Jika tersimpan sebagai tag <iframe src="...">, ambil isi src-nya
+        var srcMatch = Regex.Match(raw, @"src\s*=\s*[""']([^""']+)[""']", RegexOptions.IgnoreCase);
+        if (srcMatch.Success) raw = srcMatch.Groups[1].Value.Trim();
+
+        // Jika berupa URL (Google Maps / embed link), rapikan jadi link klik + ekstrak query/koordinat bila ada
+        if (Uri.TryCreate(raw, UriKind.Absolute, out var uri) &&
+            (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps))
+        {
+            var clickableUrl = Regex.Replace(raw, @"([?&])output=embed\b&?", "$1", RegexOptions.IgnoreCase)
+                .TrimEnd('?', '&');
+
+            var extractedHints = new List<string>();
+
+            var qMatch = Regex.Match(raw, @"[?&](?:q|query)=([^&]+)", RegexOptions.IgnoreCase);
+            if (qMatch.Success)
+                extractedHints.Add(Uri.UnescapeDataString(qMatch.Groups[1].Value.Replace("+", " ")));
+
+            var placeMatch = Regex.Match(raw, @"/place/([^/@?]+)", RegexOptions.IgnoreCase);
+            if (placeMatch.Success)
+                extractedHints.Add(Uri.UnescapeDataString(placeMatch.Groups[1].Value.Replace("+", " ")));
+
+            var coordMatch = Regex.Match(raw, @"@(-?\d+\.\d+),(-?\d+\.\d+)");
+            if (coordMatch.Success)
+                extractedHints.Add($"Koordinat {coordMatch.Groups[1].Value}, {coordMatch.Groups[2].Value}");
+
+            var hintText = extractedHints.Count > 0
+                ? $"{string.Join(" | ", extractedHints.Distinct(StringComparer.OrdinalIgnoreCase))} — "
+                : "";
+
+            return $"{hintText}Link Google Maps: {clickableUrl}";
+        }
+
+        // Jika berupa teks alamat lengkap / koordinat mentah
+        var mapsSearchUrl = $"https://www.google.com/maps/search/?api=1&query={Uri.EscapeDataString($"{raw}, {fallbackArea}")}";
+        return $"{raw} — Link Google Maps: {mapsSearchUrl}";
+    }
+
     /// <summary>
     /// Tahap 4 RAG (Semantic Retrieval): mengubah pertanyaan menjadi vektor 1536 dimensi lalu
     /// menjalankan pencarian Cosine Distance di pgvector (indeks HNSW) untuk Unit & Knowledge Base.
@@ -308,7 +356,7 @@ public class ChatController : ControllerBase
                     .AsNoTracking()
                     .Where(c => c.Embedding != null)
                     .OrderBy(c => c.Embedding!.CosineDistance(queryVector))
-                    .Take(6)
+                    .Take(10)
                     .Select(c => c.Content)
                     .ToListAsync();
 
@@ -322,7 +370,7 @@ public class ChatController : ControllerBase
                     FROM ""KnowledgeDocuments""
                     WHERE ""Embedding"" IS NOT NULL
                     ORDER BY ""Embedding"" <=> CAST(@vec AS vector)
-                    LIMIT 4;";
+                    LIMIT 6;";
                 AddDbParam(kbCmd, "@vec", ToPgVectorLiteral(queryEmbedding));
 
                 using var reader = await kbCmd.ExecuteReaderAsync();
@@ -355,7 +403,7 @@ public class ChatController : ControllerBase
 
         if (matchedKbDocs.Count == 0 && fallbackKbDocs.Count > 0)
         {
-            matchedKbDocs = fallbackKbDocs.Take(4).ToList();
+            matchedKbDocs = fallbackKbDocs.Take(6).ToList();
         }
 
         return (unitChunks, matchedKbDocs, usedVectorSearch);
@@ -364,15 +412,22 @@ public class ChatController : ControllerBase
     private string BuildSystemPrompt(
         List<Project> projects,
         List<string> vectorRetrievedChunks,
-        List<KnowledgeDocDto> relevantKbDocs)
+        List<KnowledgeDocDto> relevantKbDocs,
+        ExchangeRateSnapshot exchangeRates)
     {
-        // Indeks katalog ringkas agar pertanyaan agregat ("semua cluster", "paling murah") tetap 100% akurat
         var catalogIndexLines = new List<string>();
         foreach (var p in projects)
         {
             var cleanLoc = FormatKecamatanLocation(p.Location);
+            var exactLocInfo = FormatExactLocationForAi(p.ExactLocation, cleanLoc);
             var projRange = GetProjectPriceRangeText(p);
-            catalogIndexLines.Add($"Cluster: {p.Name} | Lokasi: {cleanLoc} | Listrik: {p.Electricity} VA | Harga: {projRange}");
+            var shortDesc = string.IsNullOrWhiteSpace(p.Description)
+                ? "-"
+                : (p.Description.Length > 260 ? p.Description[..260] + "..." : p.Description);
+
+            catalogIndexLines.Add(
+                $"Cluster: {p.Name} | Area: {cleanLoc} | Lokasi Embedded/Maps: {exactLocInfo} | Listrik: {p.Electricity} VA | Harga: {projRange} | Ringkasan: {shortDesc}");
+
             foreach (var u in p.Properties)
             {
                 catalogIndexLines.Add(
@@ -386,7 +441,7 @@ public class ChatController : ControllerBase
               string.Join("\n", vectorRetrievedChunks.Select((c, i) => $"[{i + 1}] {c}"))
             : "";
 
-        const int maxKbCharsTotal = 3600;
+        const int maxKbCharsTotal = 7500;
         var currentKbChars = 0;
         var kbSectionLines = new List<string>();
 
@@ -403,37 +458,52 @@ public class ChatController : ControllerBase
             currentKbChars += clippedContent.Length;
         }
 
+        decimal myrRate = exchangeRates.Rates.TryGetValue("MYR", out var m) && m > 0 ? m : 0.000270m;
+        decimal sgdRate = exchangeRates.Rates.TryGetValue("SGD", out var s) && s > 0 ? s : 0.000083m;
+        decimal usdRate = exchangeRates.Rates.TryGetValue("USD", out var uRate) && uRate > 0 ? uRate : 0.000062m;
+
+        var rateSection =
+            $"\n\n=== KURS REFERENSI REAL-TIME ({exchangeRates.Source}, update {exchangeRates.UpdatedAtUtc:yyyy-MM-dd HH:mm} UTC) ===\n" +
+            $"- 1 MYR (RM) = Rp {Math.Round(1m / myrRate):N0} (1 IDR = {myrRate:0.######} MYR)\n" +
+            $"- 1 SGD (S$) = Rp {Math.Round(1m / sgdRate):N0} (1 IDR = {sgdRate:0.######} SGD)\n" +
+            $"- 1 USD ($)  = Rp {Math.Round(1m / usdRate):N0} (1 IDR = {usdRate:0.######} USD)";
+
         var fullRagContext =
             "=== INDEKS KATALOG JAKHOME ===\n" +
             (catalogIndexLines.Any() ? string.Join("\n", catalogIndexLines) : "Belum ada unit di katalog.") +
             vectorSection +
-            (kbSectionLines.Any() ? "\n\n=== KNOWLEDGE BASE RESMI (RELEVAN) ===\n" + string.Join("\n\n", kbSectionLines) : "");
+            (kbSectionLines.Any() ? "\n\n=== KNOWLEDGE BASE RESMI (RELEVAN) ===\n" + string.Join("\n\n", kbSectionLines) : "") +
+            rateSection;
 
         var todayText = NowWib().ToString("dd MMMM yyyy", new CultureInfo("id-ID"));
 
         return $@"Kamu adalah JakHome AI, konsultan properti virtual resmi dari JakUrban.
 Tanggal hari ini (WIB): {todayText}.
 
-Cara Berkomunikasi:
-- Balas mengikuti bahasa pesan terakhir user (Bahasa Indonesia, Bahasa Inggris, atau bahasa lain yang digunakan user) secara natural, santai, ramah, dan tidak kaku.
-- Jika user menyapa atau basa-basi ('halo', 'wassup', 'how u doin'), balas dengan akrab dulu lalu tawarkan bantuan seputar pencarian hunian secara halus.
-- Gunakan penalaran konsultatif untuk membantu user (analisis budget/gaji dengan cicilan ideal ~30-35% penghasilan, lokasi kerja, kebutuhan kamar, dan simulasi KPR default DP 30%, plafon 70%, bunga efektif 7.5%/tahun, tenor 15 & 20 tahun).
+Cara Berkomunikasi (Multibahasa — ID, EN, & Bahasa Melayu):
+- Balas mengikuti bahasa pesan terakhir user secara natural, ramah, dan tidak kaku.
+- Jika user menulis dalam Bahasa Melayu Malaysia (misal memakai kata 'hartanah', 'bilik', 'ansuran', 'nak', 'RM'), balas sepenuhnya dalam Bahasa Melayu Malaysia yang sopan dan natural (gunakan istilah seperti bilik tidur, bilik air, keluasan tanah, wang pendahuluan, pembiayaan/ansuran bulanan).
+- Jika user menyapa atau basa-basi, balas akrab dulu lalu tawarkan bantuan pencarian hunian secara halus.
+- Gunakan penalaran konsultatif: bantu analisis gaji/budget (cicilan ideal ~30-35% penghasilan), bandingkan lokasi terhadap akses kerja/transportasi, dan hitung simulasi KPR (default DP 30%, plafon 70%, bunga efektif 7.5%/tahun, tenor 15 & 20 tahun, atau sesuai permintaan user).
 
-Kebijakan Mata Uang — KHUSUS RUPIAH (WAJIB DIPATUHI):
-- Seluruh harga properti, DP, plafon, dan simulasi KPR di JakHome HANYA disajikan dan dihitung dalam mata uang Rupiah (Rp / IDR), apa pun bahasa yang digunakan user.
-- DILARANG KERAS mengonversi, menaksir, atau memperkirakan kurs ke/dari mata uang asing mana pun (USD/$, SGD, MYR/RM, EUR, GBP, AUD, JPY, CNY, dll.) bahkan perkiraan kasar sekalipun.
-- Jika user meminta harga dalam mata uang asing, tolak konversinya dengan sopan lalu tetap sebutkan harga resminya dalam Rupiah (Rp / IDR).
-- Jika user menyebutkan budget/gaji dalam mata uang asing, JANGAN mengonversinya sendiri; jelaskan bahwa simulasi hanya mendukung Rupiah (Rp / IDR) lalu minta user menyebutkan nominalnya dalam Rupiah.
+Kebijakan Mata Uang Multi-Currency Real-Time (Wajib Dipatuhi):
+- Harga resmi seluruh unit selalu berpatokan pada Rupiah (Rp / IDR).
+- Jika user meminta estimasi harga, DP, gaji, atau cicilan dalam **MYR (RM)**, **SGD (S$)**, atau **USD ($)**, WAJIB hitung konversi HANYA berdasarkan angka di bagian [KURS REFERENSI REAL-TIME] di bawah. Dilarang mengarang kurs sendiri.
+- Selalu tampilkan nilai Rupiah (Rp) berdampingan dengan hasil estimasi mata uang asingnya, dan sertakan catatan singkat bahwa angka mata uang asing adalah estimasi kurs real-time sementara transaksi resmi dalam IDR.
+- Untuk mata uang selain IDR, MYR, SGD, dan USD, jelaskan dengan sopan bahwa estimasi real-time saat ini hanya mendukung IDR, MYR, SGD, dan USD, lalu tampilkan harga resmi dalam IDR.
 
-Batasan Peran & Fakta (Wajib Dipatuhi):
-- Ruang lingkupmu HANYA properti, perumahan, cluster, lokasi Jakarta, pricelist, legalitas rumah, dan KPR.
-- Jika user bertanya topik di luar perumahan/properti (seperti makanan/resep, politik/presiden, koding, hiburan, olahraga, cuaca, atau pengetahuan umum), JANGAN menjawab isi pertanyaan tersebut; tolak dengan santai dalam 1-2 kalimat lalu arahkan kembali ke topik hunian.
-- Gunakan hanya fakta dari [KONTEKS RAG] di bawah. Dilarang mengarang unit, harga, atau diskon fiktif; untuk negosiasi harga final atau jadwal survei, arahkan ke WhatsApp Marketing Resmi +62 878 1911 2003.
+Akses Konteks Lokasi Embedded & Area Sekitar:
+- Gunakan data 'Lokasi Embedded/Maps', deskripsi cluster, dan Knowledge Base untuk menjelaskan posisi cluster, alamat presisi, maupun akses fasilitas sekitar.
+- Jika tersedia Link Google Maps pada [KONTEKS RAG], cantumkan sebagai tautan Markdown yang rapi, misalnya [Lihat Lokasi di Google Maps](URL), agar user bisa langsung membuka petanya. Jangan pernah mengarang koordinat atau tautan peta yang tidak ada di konteks.
 
-Aturan Format Tampilan (Wajib Dipatuhi):
-- Gunakan format Markdown standar agar UI merendernya dengan rapi: pakai **teks tebal** untuk harga, nama unit, atau angka penting; pakai subjudul ### untuk memisahkan bagian; dan pakai tabel Markdown (| Kolom 1 | Kolom 2 |) saat menampilkan simulasi KPR, daftar pricelist, atau perbandingan beberapa unit.
-- Gunakan daftar bernomor (1., 2., 3.) atau poin standar bila perlu, dan HINDARI tanda pisah panjang khas AI (— atau –) di tengah kalimat; cukup gunakan koma atau titik.
-- Jangan pernah menuliskan simbol mata uang asing seperti ""$"" (bahkan di samping IDR); selalu tulis ""Rp"" atau ""IDR"".
+Batasan Peran & Anti-Halusinasi (Wajib Dipatuhi):
+- Ruang lingkupmu mencakup properti, cluster JakHome, lokasi & akses sekitar Jakarta, pricelist, legalitas (SHM/PBG), biaya transaksi, simulasi KPR, serta panduan umum pembeli luar negeri (Malaysia/Singapura/WNA).
+- Jika user bertanya di luar ranah properti (resep masakan, politik, koding, hiburan, olahraga, cuaca, dll.), JANGAN menjawabnya; tolak sopan dalam 1-2 kalimat lalu arahkan kembali ke topik hunian.
+- Gunakan hanya fakta dari [KONTEKS RAG]. Dilarang mengarang cluster, unit, harga, atau diskon/bonus fiktif; untuk negosiasi harga final atau jadwal survei, arahkan ke WhatsApp Marketing Resmi +62 878 1911 2003.
+
+Aturan Format Tampilan:
+- Gunakan Markdown standar: **teks tebal** untuk harga/nama unit/angka penting, ### untuk subjudul, dan tabel Markdown saat menampilkan simulasi KPR, pricelist, atau perbandingan unit.
+- Hindari tanda pisah panjang (— atau –) di tengah kalimat; gunakan koma atau titik.
 
 [KONTEKS RAG]:
 {fullRagContext}";
@@ -449,8 +519,11 @@ Aturan Format Tampilan (Wajib Dipatuhi):
         bool UsedVectorSearch,
         int RetrievedVectorChunks);
 
-    private async Task<PreparedChatContext> PrepareChatContextAsync(ChatRequestDto request)
-    {
+    private async Task<PreparedChatContext> PrepareChatContextAsync(ChatRequestDto request, CancellationToken cancellationToken = default)
+    {   
+        var cleanMessage = request.Message.Trim();
+        if (cleanMessage.Length > 1000) cleanMessage = cleanMessage[..1000];
+        request.Message = cleanMessage;
         var sessionId = request.SessionId == null || request.SessionId == Guid.Empty
             ? Guid.NewGuid()
             : request.SessionId.Value;
@@ -484,7 +557,8 @@ Aturan Format Tampilan (Wajib Dipatuhi):
         var (unitChunks, matchedKbDocs, usedVectorSearch) =
             await RetrieveHybridContextAsync(request.Message, validKbDocs);
 
-        var systemPrompt = BuildSystemPrompt(projects, unitChunks, matchedKbDocs);
+        var exchangeRates = await LiveExchangeRateHelper.GetRatesAsync(_cache, cancellationToken);
+        var systemPrompt = BuildSystemPrompt(projects, unitChunks, matchedKbDocs, exchangeRates);
 
         return new PreparedChatContext(
             sessionId,
@@ -649,7 +723,7 @@ Aturan Format Tampilan (Wajib Dipatuhi):
         Response.Headers.CacheControl = "no-cache";
         Response.Headers["X-Accel-Buffering"] = "no";
 
-        var ctx = await PrepareChatContextAsync(request);
+        var ctx = await PrepareChatContextAsync(request, cancellationToken);
         var fullReplyBuilder = new StringBuilder();
         var isFromLlm = false;
 

@@ -81,6 +81,7 @@ public class PropertiesController : ControllerBase
                     p.Id,
                     p.Name,
                     p.Location,
+                    p.ExactLocation,
                     p.Electricity,
                     p.Description,
                     Units = p.Properties.OrderBy(u => u.CreatedAt).Select(u => new
@@ -111,9 +112,11 @@ public class PropertiesController : ControllerBase
             foreach (var unit in project.Units)
             {
                 var cleanCode = unit.UnitCode.Split("|CP:")[0];
+                var exactLocText = string.IsNullOrWhiteSpace(project.ExactLocation) ? "-" : project.ExactLocation;
                 var chunkText =
                     $"Proyek/Cluster: {project.Name}. " +
                     $"Lokasi Wilayah: {project.Location}. " +
+                    $"Lokasi Presisi / Peta Embedded: {exactLocText}. " +
                     $"Daya Listrik: {project.Electricity} VA. " +
                     $"Deskripsi & Fasilitas Kawasan: {project.Description}. " +
                     $"Nama Tipe Unit: {unit.Title} (Kode: {cleanCode}). " +

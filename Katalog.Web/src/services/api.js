@@ -1,6 +1,7 @@
 import { DEFAULT_COVER_IMG } from '../constants/defaultData';
 import { isValidGuid } from '../utils/formatters';
-import { isEn, translateJakartaRegion } from '../utils/i18n';
+import { isEn, isMs, translateJakartaRegion } from '../utils/i18n';
+import { getCurrency, convertIdr, initLiveExchangeRates } from '../utils/currency';
 
 const isLocalhost =
   typeof window !== 'undefined' &&
@@ -219,18 +220,33 @@ const formatThreeMainDigits = (val) => {
   return isEn() ? formatted : formatted.replace('.', ',');
 };
 
-export const formatCompactRupiah = (rawValue) => {
+export const formatCompactRupiah = (rawValue, { useSelectedCurrency = false } = {}) => {
   const num = parseSmartRupiahNumber(rawValue);
   if (!num || num <= 0) {
     if (typeof rawValue === 'string' && rawValue.trim() && rawValue !== '0') {
       return rawValue;
     }
-    return isEn() ? 'Contact Marketing' : 'Hubungi Marketing';
+    return isEn() ? 'Contact Marketing' : isMs() ? 'Hubungi Ejen' : 'Hubungi Marketing';
+  }
+
+  if (useSelectedCurrency) {
+    const curr = getCurrency();
+    if (curr !== 'IDR') {
+      const converted = convertIdr(num, curr);
+      const prefix = curr === 'MYR' ? 'RM ' : curr === 'SGD' ? 'S$ ' : '$ ';
+      if (converted >= 1000000) {
+        const unit = isMs() ? ' Juta' : 'M';
+        return `${prefix}${(converted / 1000000).toFixed(2)}${unit}`;
+      }
+      return `${prefix}${Math.round(converted).toLocaleString('en-US')}`;
+    }
   }
 
   if (num >= 1000000000) {
     return isEn()
       ? `IDR ${formatThreeMainDigits(num / 1000000000)} Billion`
+      : isMs()
+      ? `Rp ${formatThreeMainDigits(num / 1000000000)} Bilion`
       : `Rp ${formatThreeMainDigits(num / 1000000000)} Miliar`;
   }
 
@@ -245,14 +261,24 @@ export const formatCompactRupiah = (rawValue) => {
     : `Rp ${num.toLocaleString('id-ID')}`;
 };
 
-export const formatFullRupiah = (rawValue) => {
+export const formatFullRupiah = (rawValue, { useSelectedCurrency = false } = {}) => {
   const num = parseSmartRupiahNumber(rawValue);
   if (!num || num <= 0) {
     if (typeof rawValue === 'string' && rawValue.trim() && rawValue !== '0') {
       return rawValue;
     }
-    return isEn() ? 'Contact Marketing' : 'Hubungi Marketing';
+    return isEn() ? 'Contact Marketing' : isMs() ? 'Hubungi Ejen' : 'Hubungi Marketing';
   }
+
+  if (useSelectedCurrency) {
+    const curr = getCurrency();
+    if (curr !== 'IDR') {
+      const converted = Math.round(convertIdr(num, curr));
+      const prefix = curr === 'MYR' ? 'RM ' : curr === 'SGD' ? 'S$ ' : '$ ';
+      return `${prefix}${converted.toLocaleString('en-US')}`;
+    }
+  }
+
   return isEn()
     ? `IDR ${num.toLocaleString('en-US')}`
     : `Rp ${num.toLocaleString('id-ID')}`;
@@ -326,7 +352,8 @@ const resolveUnitNumericPrice = (u) => {
   return parseSmartRupiahNumber(u.price);
 };
 
-export const computeProjectSummary = (p) => {
+export const computeProjectSummary = (p, options = {}) => {
+  const useSelectedCurrency = Boolean(options?.useSelectedCurrency);
   const photos = extractPhotos(p, [DEFAULT_COVER_IMG]);
   const videos = Array.isArray(p.videos) ? p.videos : [];
   const rawUnits = Array.isArray(p.units) ? p.units : [];
@@ -336,7 +363,10 @@ export const computeProjectSummary = (p) => {
     return {
       ...u,
       rawPrice: numPrice,
-      price: numPrice > 0 ? formatCompactRupiah(numPrice) : u.price || 'Hubungi Marketing',
+      price:
+        numPrice > 0
+          ? formatCompactRupiah(numPrice, { useSelectedCurrency })
+          : u.price || 'Hubungi Marketing',
       beds: Number(u.beds ?? 0),
       baths: Number(u.baths ?? 0),
       carport: Number(u.carport ?? 0),
@@ -353,14 +383,14 @@ export const computeProjectSummary = (p) => {
       : parseSmartRupiahNumber(p.priceNum ?? p.price ?? 0);
   const maxPrice = validPrices.length > 0 ? Math.max(...validPrices) : minPrice;
 
-  let priceDisplay = 'Hubungi Marketing';
+  let priceDisplay = isEn() ? 'Contact Marketing' : isMs() ? 'Hubungi Ejen' : 'Hubungi Marketing';
   if (validPrices.length > 0) {
     priceDisplay =
       minPrice === maxPrice
-        ? formatCompactRupiah(minPrice)
-        : `${formatCompactRupiah(minPrice)} - ${formatCompactRupiah(maxPrice)}`;
+        ? formatCompactRupiah(minPrice, { useSelectedCurrency })
+        : `${formatCompactRupiah(minPrice, { useSelectedCurrency })} - ${formatCompactRupiah(maxPrice, { useSelectedCurrency })}`;
   } else if (minPrice > 0) {
-    priceDisplay = formatCompactRupiah(minPrice);
+    priceDisplay = formatCompactRupiah(minPrice, { useSelectedCurrency });
   } else if (p.price) {
     priceDisplay = p.price;
   }
@@ -910,5 +940,10 @@ export const apiService = {
       errorPrefix: 'Gagal membaca koordinat link Google Maps'
     });
     return await res.json();
+  },
+
+  /** Memuat kurs tukar real-time dari backend (/api/exchange-rates). */
+  async initExchangeRates() {
+    await initLiveExchangeRates(API_BASE_URL);
   }
 };

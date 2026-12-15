@@ -395,7 +395,8 @@ app.MapGet("/", () => Results.Ok(new
         "/api/site-config",
         "/api/translate",
         "/api/auth/agents",
-        "/api/auth/login"
+        "/api/auth/login",
+        "/api/exchange-rates"
     }
 }));
 
@@ -968,14 +969,22 @@ app.MapPost("/api/translate", async (
     }
     if (currentBatch.Count > 0) batches.Add(currentBatch);
 
-    const string translateSystemPrompt =
-        "You are a professional real estate copywriter translating Indonesian website content into natural American English (en-US). " +
-        "RULES: " +
-        "1. Preserve ALL Markdown syntax (**bold**, *italic*, # headings, bullet lists, [label](url)), emojis, numbers, units (m², VA), and \\n line breaks. " +
-        "2. NEVER translate brand names (JakHome, JakUrban), cluster/project names, unit type names, or local street/subdistrict names. Translate only Jakarta regions: Jakarta Selatan -> South Jakarta, Jakarta Pusat -> Central Jakarta, Jakarta Barat -> West Jakarta, Jakarta Timur -> East Jakarta, Jakarta Utara -> North Jakarta. " +
-        "3. Translate Indonesian property terms naturally for US readers: SHM -> SHM (Freehold Title), PBG -> PBG (Building Permit), KPR -> Mortgage (KPR), Bebas Banjir -> Flood-Free, Serah Terima Kunci -> Key Handover, Luas Tanah -> Land Area, Luas Bangunan -> Building Area. " +
-        "4. If an input is already in natural English, keep it as-is. " +
-        "5. Output ONLY a valid JSON object mapping each string index (\"0\", \"1\", ...) to its translated string. No markdown code fences, no explanations.";
+    var isMalayTarget = targetLang.StartsWith("ms", StringComparison.OrdinalIgnoreCase);
+
+    var translateSystemPrompt = isMalayTarget
+        ? "You are a professional real estate copywriter translating Indonesian website content into natural Malaysian Malay (Bahasa Melayu Malaysia / ms-MY). " +
+          "RULES: " +
+          "1. Preserve ALL Markdown syntax (**bold**, *italic*, # headings, bullet lists, [label](url)), emojis, numbers, units (m², VA), and \\n line breaks. " +
+          "2. NEVER translate brand names (JakHome, JakUrban), cluster/project names, unit type names, or local street/subdistrict names. " +
+          "3. Use natural Malaysian property terms: KPR -> Pembiayaan Perumahan (KPR), Kamar Tidur -> Bilik Tidur, Kamar Mandi -> Bilik Air, Uang Muka -> Wang Pendahuluan (DP), Bebas Banjir -> Bebas Banjir, Serah Terima Kunci -> Penyerahan Kunci, Luas Tanah -> Keluasan Tanah, Luas Bangunan -> Keluasan Binaan, SHM -> SHM (Pegangan Bebas). " +
+          "4. Output ONLY a valid JSON object mapping each string index (\"0\", \"1\", ...) to its translated string. No markdown code fences, no explanations."
+        : "You are a professional real estate copywriter translating Indonesian website content into natural American English (en-US). " +
+          "RULES: " +
+          "1. Preserve ALL Markdown syntax (**bold**, *italic*, # headings, bullet lists, [label](url)), emojis, numbers, units (m², VA), and \\n line breaks. " +
+          "2. NEVER translate brand names (JakHome, JakUrban), cluster/project names, unit type names, or local street/subdistrict names. Translate only Jakarta regions: Jakarta Selatan -> South Jakarta, Jakarta Pusat -> Central Jakarta, Jakarta Barat -> West Jakarta, Jakarta Timur -> East Jakarta, Jakarta Utara -> North Jakarta. " +
+          "3. Translate Indonesian property terms naturally: SHM -> SHM (Freehold Title), PBG -> PBG (Building Permit), KPR -> Mortgage (KPR), Bebas Banjir -> Flood-Free, Serah Terima Kunci -> Key Handover, Luas Tanah -> Land Area, Luas Bangunan -> Building Area. " +
+          "4. If an input is already in natural English, keep it as-is. " +
+          "5. Output ONLY a valid JSON object mapping each string index (\"0\", \"1\", ...) to its translated string. No markdown code fences, no explanations.";
 
     foreach (var batch in batches)
     {
@@ -1074,6 +1083,12 @@ app.MapGet("/api/maps/resolve", async (string url) =>
         return Results.Ok(new { resolvedUrl = url });
     }
 }).RequireAuthorization("AdminOrSuperAdmin");
+
+app.MapGet("/api/exchange-rates", async (IMemoryCache cache, CancellationToken ct) =>
+{
+    var snapshot = await LiveExchangeRateHelper.GetRatesAsync(cache, ct);
+    return Results.Ok(snapshot);
+});
 
 app.MapControllers();
 

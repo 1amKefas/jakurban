@@ -3,7 +3,7 @@ import { Icons } from '../components/common/Icons';
 import { getStatusColor } from '../utils/formatters';
 import { DEFAULT_COVER_IMG } from '../constants/defaultData';
 import { formatFullRupiah, formatPublicLocation, parseSmartRupiahNumber } from '../services/api';
-import { t, isEn, translateStatus } from '../utils/i18n';
+import { L, t, isEn, isMs, translateStatus } from '../utils/i18n';
 import {
   DetailHeroCarousel,
   DetailMapSection,
@@ -27,14 +27,17 @@ export default function UnitDetail(props) {
   );
 
   const publicLocation = () => formatPublicLocation(project().location);
-  const displayPrice = () => formatFullRupiah(unit().rawPrice || unit().price);
+  const displayPrice = () =>
+    formatFullRupiah(unit().rawPrice || unit().price, { useSelectedCurrency: true });
   const numericUnitPrice = () => parseSmartRupiahNumber(unit().rawPrice || unit().price);
   const carportCount = () => Number(unit().carport ?? 0);
 
   const handleAskUnitKpr = () => {
-    const prompt = isEn()
-      ? `Please calculate the mortgage simulation (30% DP) for unit ${unit().name} at ${project().name || 'this cluster'} priced at ${displayPrice()}`
-      : `Tolong hitung simulasi KPR (DP 30%) untuk unit ${unit().name} di ${project().name || 'cluster ini'} dengan harga ${displayPrice()}`;
+    const prompt = L(
+      `Tolong hitung simulasi KPR (DP 30%) untuk unit ${unit().name} di ${project().name || 'cluster ini'} dengan harga ${displayPrice()}`,
+      `Please calculate the mortgage simulation (30% DP) for unit ${unit().name} at ${project().name || 'this cluster'} priced at ${displayPrice()}`,
+      `Tolong kira simulasi ansuran bulanan (DP 30%) untuk unit ${unit().name} di ${project().name || 'projek ini'} dengan harga ${displayPrice()}`
+    );
     if (props.onAskChatbot) {
       props.onAskChatbot(prompt);
     } else {
@@ -114,11 +117,11 @@ export default function UnitDetail(props) {
                 </h3>
                 <RichTextContent
                   text={tr(unit().description || project().description)}
-                  fallback={
-                    isEn()
-                      ? 'Modern residential unit with optimal layout and natural lighting in a strategic location.'
-                      : 'Unit hunian modern dengan tata ruang optimal, pencahayaan alami maksimal, serta berada di kawasan strategis.'
-                  }
+                  fallback={L(
+                    'Unit hunian modern dengan tata ruang optimal, pencahayaan alami maksimal, serta berada di kawasan strategis.',
+                    'Modern residential unit with optimal layout and natural lighting in a strategic location.',
+                    'Unit kediaman moden dengan susun atur optimum, pencahayaan semula jadi, serta berada di lokasi strategik.'
+                  )}
                 />
 
                 <DetailMapSection
@@ -143,20 +146,18 @@ export default function UnitDetail(props) {
               }}
               description={
                 isEn() ? (
-                  <>
-                    Interested in <strong>{unit().name}</strong> at {project().name}? Contact our official marketing agent for booking info and site visits.
-                  </>
+                  <>Interested in <strong>{unit().name}</strong> at {project().name}? Contact our official marketing agent for booking info and site visits.</>
+                ) : isMs() ? (
+                  <>Berminat dengan <strong>{unit().name}</strong> di {project().name}? Hubungi ejen pemasaran rasmi kami untuk tempahan dan lawatan tapak.</>
                 ) : (
-                  <>
-                    Tertarik dengan <strong>{unit().name}</strong> di {project().name}? Hubungi agen pemasaran resmi kami untuk info booking dan survei lokasi.
-                  </>
+                  <>Tertarik dengan <strong>{unit().name}</strong> di {project().name}? Hubungi agen pemasaran resmi kami untuk info booking dan survei lokasi.</>
                 )
               }
-              waMessage={
-                isEn()
-                  ? `Hello, I am interested in unit ${unit().name} (${displayPrice()}) at ${project().name || ''}. Is it still available?`
-                  : `Halo, saya tertarik dengan unit ${unit().name} (${displayPrice()}) di ${project().name || ''}. Apakah unit ini masih tersedia?`
-              }
+              waMessage={L(
+                `Halo, saya tertarik dengan unit ${unit().name} (${displayPrice()}) di ${project().name || ''}. Apakah unit ini masih tersedia?`,
+                `Hello, I am interested in unit ${unit().name} (${displayPrice()}) at ${project().name || ''}. Is it still available?`,
+                `Hai, saya berminat dengan unit ${unit().name} (${displayPrice()}) di ${project().name || ''}. Adakah unit ini masih tersedia?`
+              )}
               aiButtonLabel={t('askKprBtn')}
               onAskAi={handleAskUnitKpr}
             />

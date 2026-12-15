@@ -1,6 +1,6 @@
 import { createSignal, createEffect, createMemo, untrack, For, Show } from 'solid-js';
 import { formatCompactRupiah, parseSmartRupiahNumber } from '../../services/api';
-import { t, isEn } from '../../utils/i18n';
+import { L, t, isEn, isMs } from '../../utils/i18n';
 
 const KPR_PROGRAMS = [
   {
@@ -308,7 +308,7 @@ export default function KprSimulator(props) {
               <For each={KPR_PROGRAMS}>
                 {(prog) => (
                   <option value={prog.id}>
-                    {isEn() ? prog.labelEn : prog.labelId}
+                    {L(prog.labelId, prog.labelEn, prog.labelMs)}
                   </option>
                 )}
               </For>
@@ -345,21 +345,23 @@ export default function KprSimulator(props) {
                 <div class="kpr-result-main">
                   <span>{t('kprMonthlyInstallment')}</span>
                   <strong>
-                    {currencyPrefix()} {formatInputRupiahText(res().monthlyPayment)}
-                    <small>/{isEn() ? 'mo' : 'bln'}</small>
+                    {formatCompactRupiah(res().monthlyPayment, { useSelectedCurrency: true })}
+                    <small>/{L('bln', 'mo', 'bln')}</small>
                   </strong>
                 </div>
                 <div class="kpr-result-row">
                   <span>DP ({res().dpPercent}%):</span>
-                  <strong>{currencyPrefix()} {formatInputRupiahText(res().dpNominal)}</strong>
+                  <strong>{formatCompactRupiah(res().dpNominal, { useSelectedCurrency: true })}</strong>
                 </div>
                 <div class="kpr-result-row">
                   <span>
-                    {isEn()
-                      ? `Loan (${100 - res().dpPercent}%):`
-                      : `Plafon KPR (${100 - res().dpPercent}%):`}
+                    {L(
+                      `Plafon KPR (${100 - res().dpPercent}%):`,
+                      `Loan (${100 - res().dpPercent}%):`,
+                      `Pinjaman (${100 - res().dpPercent}%):`
+                    )}
                   </span>
-                  <strong>{currencyPrefix()} {formatInputRupiahText(res().loanPrincipal)}</strong>
+                  <strong>{formatCompactRupiah(res().loanPrincipal, { useSelectedCurrency: true })}</strong>
                 </div>
               </div>
             )}

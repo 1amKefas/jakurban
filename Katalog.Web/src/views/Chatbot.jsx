@@ -11,7 +11,7 @@ import { Icons } from '../components/common/Icons';
 import ChatMarkdown from '../components/common/ChatMarkdown';
 import chatbotLogo from '../assets/img/jakhome-ai.png';
 import '../styles/chatbot.css';
-import { t, isEn } from '../utils/i18n';
+import { L, t, isEn } from '../utils/i18n';
 
 
 export function Chatbot(props) {
@@ -394,12 +394,14 @@ export function Chatbot(props) {
                               </div>
                               <strong class="rec-card-title">{rec.name}</strong>
                               <div class="rec-card-price">
-                                {formatCompactRupiah(rec.rawPrice || rec.price)}
+                                {formatCompactRupiah(rec.rawPrice || rec.price, { useSelectedCurrency: true })}
                               </div>
                               <div class="rec-card-specs">
-                                {isEn()
-                                  ? `Land ${rec.landArea || '-'}m² • Bldg ${rec.buildArea || '-'}m² • ${rec.beds} BR`
-                                  : `LT ${rec.landArea || '-'}m² • LB ${rec.buildArea || '-'}m² • ${rec.beds} KT`}
+                                {L(
+                                  `LT ${rec.landArea || '-'}m² • LB ${rec.buildArea || '-'}m² • ${rec.beds} KT`,
+                                  `Land ${rec.landArea || '-'}m² • Bldg ${rec.buildArea || '-'}m² • ${rec.beds} BR`,
+                                  `Tanah ${rec.landArea || '-'}m² • Binaan ${rec.buildArea || '-'}m² • ${rec.beds} Bilik`
+                                )}
                               </div>
                               <div class="rec-card-actions">
                                 <button
@@ -407,9 +409,11 @@ export function Chatbot(props) {
                                   class="rec-btn-outline"
                                   onClick={() =>
                                     sendMessage(
-                                      isEn()
-                                        ? `Please calculate the mortgage (KPR) simulation for unit ${rec.name} at ${rec.projectName}`
-                                        : `Tolong hitung simulasi KPR untuk unit ${rec.name} di ${rec.projectName}`
+                                      L(
+                                        `Tolong hitung simulasi KPR untuk unit ${rec.name} di ${rec.projectName}`,
+                                        `Please calculate the mortgage (KPR) simulation for unit ${rec.name} at ${rec.projectName}`,
+                                        `Tolong kira simulasi ansuran bulanan (KPR) untuk unit ${rec.name} di ${rec.projectName}`
+                                      )
                                     )
                                   }
                                 >
