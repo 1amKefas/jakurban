@@ -27,7 +27,7 @@ import {
 const DEFAULT_ACCOUNTS = [
   {
     id: 'usr-super-1',
-    name: 'Super Admin (Owner)',
+    name: 'Super Admin',
     email: 'super@jakurban.com',
     password: '123',
     phone: '6287819112003',
@@ -35,17 +35,6 @@ const DEFAULT_ACCOUNTS = [
     role: 'SUPER_ADMIN',
     title: 'Principal / Super Admin',
     createdAt: '01 Okt 2026, 09:00'
-  },
-  {
-    id: 'usr-admin-1',
-    name: 'Andi Pratama',
-    email: 'admin@jakurban.com',
-    password: '123',
-    phone: '6281298765432',
-    slug: 'andi-pratama',
-    role: 'ADMIN',
-    title: 'Senior Property Agent',
-    createdAt: '05 Okt 2026, 10:30'
   }
 ];
 
@@ -182,25 +171,29 @@ const DEFAULT_ANALYTICS = {
 
 const VISIT_SESSION_KEY = 'jakurban_visitor_session_counted';
 
-const loadStored = (key, fallback) => {
+const loadStored = (key, fallback, storage = localStorage) => {
   try {
-    const raw = localStorage.getItem(key);
+    const raw = storage.getItem(key);
     return raw ? JSON.parse(raw) : fallback;
   } catch {
     return fallback;
   }
 };
 
-const createStoredSignal = (key, fallback, { removeWhenNull = false } = {}) => {
-  const [state, setState] = createSignal(loadStored(key, fallback));
+const createStoredSignal = (
+  key,
+  fallback,
+  { removeWhenNull = false, storage = localStorage } = {}
+) => {
+  const [state, setState] = createSignal(loadStored(key, fallback, storage));
   const update = (nextVal) => {
     const resolved = typeof nextVal === 'function' ? nextVal(state()) : nextVal;
     setState(resolved);
     try {
       if (removeWhenNull && (resolved === null || resolved === undefined)) {
-        localStorage.removeItem(key);
+        storage.removeItem(key);
       } else {
-        localStorage.setItem(key, JSON.stringify(resolved));
+        storage.setItem(key, JSON.stringify(resolved));
       }
     } catch {
       // Abaikan jika ukuran melebihi kuota cache lokal
@@ -219,10 +212,19 @@ const formatTimestampId = (date = new Date()) =>
 const scrollToTop = () => window.scrollTo({ top: 0, behavior: 'smooth' });
 
 function App() {
-  const [currentUser, setCurrentUser] = createStoredSignal('jakurban_current_user', null, { removeWhenNull: true });
-  const [user, setUser] = createStoredSignal('jakurban_user_role', null, { removeWhenNull: true });
-  // Hapus sisa data sensitif lama dari localStorage pengunjung jika masih tertinggal
-  try { localStorage.removeItem('jakurban_accounts'); } catch {}
+  const [currentUser, setCurrentUser] = createStoredSignal('jakurban_current_user', null, {
+  removeWhenNull: true,
+  storage: sessionStorage
+  });
+  const [user, setUser] = createStoredSignal('jakurban_user_role', null, {
+    removeWhenNull: true,
+    storage: sessionStorage
+  });
+  try {
+    localStorage.removeItem('jakurban_accounts');
+    localStorage.removeItem('jakurban_current_user');
+    localStorage.removeItem('jakurban_user_role');
+  } catch {}
   const [accounts, updateAccounts] = createSignal([]);
   const [publicAgents, setPublicAgents] = createSignal([]);
   const [isLoggingIn, setIsLoggingIn] = createSignal(false);
@@ -532,19 +534,7 @@ function App() {
     // Sinkronisasi sesi login antar-tab pada browser yang sama
     // Sinkronisasi sesi login antar-tab secara aman
     const handleStorageSync = (e) => {
-      if (e.key === 'jakurban_current_user') {
-        let updatedUser = null;
-        try {
-          updatedUser = e.newValue ? JSON.parse(e.newValue) : null;
-        } catch {
-          updatedUser = null;
-        }
-        setCurrentUser(updatedUser);
-        setUser(updatedUser?.role ?? null);
-        if (!updatedUser && view() === 'dashboard') {
-          setView('catalog');
-        }
-      } else if (e.key === HOMEPAGE_STORAGE_KEY && e.newValue) {
+      if (e.key === HOMEPAGE_STORAGE_KEY && e.newValue) {
         try {
           setHomepageConfig(mergeHomepageConfig(JSON.parse(e.newValue)));
         } catch {

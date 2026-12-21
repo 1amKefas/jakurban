@@ -524,7 +524,7 @@ export const normalizeProjectFromApi = (p) => {
 
 const getActiveSessionToken = () => {
   try {
-    const rawUser = localStorage.getItem('jakurban_current_user');
+    const rawUser = sessionStorage.getItem('jakurban_current_user');
     if (!rawUser) return '';
     const parsed = JSON.parse(rawUser);
     const token = String(parsed?.sessionToken || '').trim();
