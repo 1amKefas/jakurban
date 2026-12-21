@@ -88,7 +88,12 @@ export const captureAgentFromUrl = () => {
 
 export const getActiveAgentContact = (accountsProp = null) => {
   try {
-    const slugOrId = localStorage.getItem(ACTIVE_AGENT_STORAGE_KEY);
+    const params = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+    const urlAgent = (params?.get('agent') || params?.get('ref') || '').trim().toLowerCase();
+    const slugOrId =
+      urlAgent && !['reset', 'office', 'default'].includes(urlAgent)
+        ? urlAgent
+        : localStorage.getItem(ACTIVE_AGENT_STORAGE_KEY);
     if (!slugOrId) return DEFAULT_OFFICE_WA;
 
     const accounts =

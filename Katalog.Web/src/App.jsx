@@ -1066,7 +1066,7 @@ function App() {
       </main>
 
       <Show when={isPublicView()}>
-        <Footer accounts="{publicAgents()}"/>
+        <Footer accounts={publicAgents()} />
       </Show>
 
       <LoginModal
