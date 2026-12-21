@@ -262,6 +262,7 @@ export default function Dashboard(props) {
   const LOGS_PER_PAGE = 8;
 
   const [editingAccountId, setEditingAccountId] = createSignal(null);
+  const [showAccountModal, setShowAccountModal] = createSignal(false);
 
   const [newAccountForm, setNewAccountForm] = createStore({ ...DEFAULT_ACCOUNT_FORM });
   const [visiblePasswords, setVisiblePasswords] = createSignal({});
@@ -509,6 +510,13 @@ export default function Dashboard(props) {
     setNewAccountForm('password', pass);
   };
 
+  const openAddAccountModal = () => {
+  if (!isSuperAdmin()) return;
+  setEditingAccountId(null);
+  setNewAccountForm({ ...DEFAULT_ACCOUNT_FORM });
+  setShowAccountModal(true);
+  };
+
   const handleStartEditAccount = (acc) => {
     if (!isSuperAdmin()) return;
     setEditingAccountId(acc.id);
@@ -521,11 +529,13 @@ export default function Dashboard(props) {
       role: acc.role || 'ADMIN',
       title: acc.title || 'Property Agent'
     });
+    setShowAccountModal(true);
   };
 
   const handleCancelEditAccount = () => {
     setEditingAccountId(null);
     setNewAccountForm({ ...DEFAULT_ACCOUNT_FORM });
+    setShowAccountModal(false);
   };
 
   const handleCreateAccount = async (e) => {
@@ -646,7 +656,7 @@ export default function Dashboard(props) {
         `Akun ${cleanName} berhasil dibuat & di-hash! Email dan password sementara telah disalin ke clipboard.`,
         `Account ${cleanName} created & hashed! Email and initial password have been copied to clipboard.`
       ));
-      setNewAccountForm({ ...DEFAULT_ACCOUNT_FORM });
+      handleCancelEditAccount();
     } catch (err) {
       alert(err.message);
     }
@@ -1523,134 +1533,21 @@ export default function Dashboard(props) {
                 )}
               </p>
             </div>
+            <div class="header-actions">
+              <button type="button" class="btn-primary" onClick={openAddAccountModal}>
+                <SvgIcon.Plus />
+                <span>{L('Tambah Akun', 'Add Account')}</span>
+              </button>
+            </div>
           </div>
 
-          <div class="team-management-grid">
-            <div class="team-form-card">
-              <div class="card-section-title">
-                <div class="bento-icon-box"><SvgIcon.Key /></div>
-                <div>
-                  <h3>
-                    {editingAccountId()
-                      ? L('Edit Kredensial Akun', 'Edit Account Credentials')
-                      : L('Buat Kredensial Baru', 'Create New Credentials')}
-                  </h3>
-                  <p>
-                    {editingAccountId()
-                      ? L('Perbarui data nama, email, password, atau level otoritas akun.', 'Update name, email, password, or access role.')
-                      : L('Akun yang dibuat bisa langsung login di halaman utama.', 'Created accounts can immediately sign in from the Agent Portal.')}
-                  </p>
-                </div>
+          <div class="table-container">
+            <div class="table-card-header">
+              <div>
+                <h3>{L('Daftar Akun Aktif', 'Active Accounts')} ({(props.accounts || []).length})</h3>
+                <p>{L('Salin kredensial untuk dibagikan langsung kepada tim Anda.', 'Copy credentials to share directly with your team.')}</p>
               </div>
-
-              <form onSubmit={handleCreateAccount} class="credential-form">
-                <div class="input-group">
-                  <label>{L('Nama Lengkap Admin / Agent', 'Full Name (Admin / Agent)')}</label>
-                  <input
-                    type="text"
-                    placeholder={L('Cth: Budi Santoso', 'e.g. Budi Santoso')}
-                    value={newAccountForm.name}
-                    onInput={(e) => setNewAccountForm('name', e.currentTarget.value)}
-                    required
-                  />
-                </div>
-
-                <div class="input-group">
-                  <label>{L('Jabatan / Divisi', 'Title / Department')}</label>
-                  <input
-                    type="text"
-                    placeholder={L('Cth: Senior Marketing Agent', 'e.g. Senior Marketing Agent')}
-                    value={newAccountForm.title}
-                    onInput={(e) => setNewAccountForm('title', e.currentTarget.value)}
-                  />
-                </div>
-
-                <div class="input-group">
-                  <label>{L('Email Login', 'Login Email')}</label>
-                  <input
-                    type="email"
-                    placeholder="budi@jakurban.com"
-                    value={newAccountForm.email}
-                    onInput={(e) => setNewAccountForm('email', e.currentTarget.value)}
-                    required
-                  />
-                </div>
-
-                <div class="input-group">
-                  <label>{L('Nomor WhatsApp Agent (Untuk URL Referral Unik)', 'Agent WhatsApp Number (For Unique Referral URL)')}</label>
-                  <input
-                    type="text"
-                    placeholder={L('Cth: 081234567890', 'e.g. 081234567890')}
-                    value={newAccountForm.phone}
-                    onInput={(e) => setNewAccountForm('phone', e.currentTarget.value)}
-                    required
-                  />
-                </div>
-
-                <div class="input-group">
-                  <label>{L('Password Login', 'Login Password')}</label>
-                  <div class="password-generator-row">
-                    <input
-                      type="text"
-                      placeholder={
-                        editingAccountId()
-                          ? L('Kosongkan jika tidak ingin mengubah password', 'Leave blank to keep current password')
-                          : L('Masukkan atau generate password', 'Enter or generate a password')
-                      }
-                      value={newAccountForm.password}
-                      onInput={(e) => setNewAccountForm('password', e.currentTarget.value)}
-                      required={!editingAccountId()}
-                    />
-                    <button
-                      type="button"
-                      class="btn-secondary"
-                      onClick={generateRandomPassword}
-                    >
-                      Generate
-                    </button>
-                  </div>
-                </div>
-
-                <div class="input-group">
-                  <label>{L('Level Otoritas (Role)', 'Access Role')}</label>
-                  <select
-                    value={newAccountForm.role}
-                    onChange={(e) => setNewAccountForm('role', e.currentTarget.value)}
-                  >
-                    <option value="ADMIN">
-                      {L('ADMIN / AGENT (Kelola Proyek, Unit & Lihat Log)', 'ADMIN / AGENT (Manage Projects, Units & View Logs)')}
-                    </option>
-                    <option value="SUPER_ADMIN">
-                      {L('SUPER ADMIN (Akses Penuh + Kelola Tim)', 'SUPER ADMIN (Full Access + Team & AI Management)')}
-                    </option>
-                  </select>
-                </div>
-
-                <div class="cred-form-actions">
-                  <Show when={editingAccountId()}>
-                    <button type="button" class="btn-ghost flex-1" onClick={handleCancelEditAccount}>
-                      {L('Batal Edit', 'Cancel Edit')}
-                    </button>
-                  </Show>
-                  <button type="submit" class="btn-primary flex-2">
-                    <Show
-                      when={editingAccountId()}
-                      fallback={<><SvgIcon.Plus /> {L('Aktifkan Kredensial Akun', 'Activate Account')}</>}
-                    >
-                      <SvgIcon.Edit /> {L('Simpan Perubahan', 'Save Changes')}
-                    </Show>
-                  </button>
-                </div>
-              </form>
             </div>
-
-            <div class="table-container">
-              <div class="table-card-header">
-                <div>
-                  <h3>{L('Daftar Akun Aktif', 'Active Accounts')} ({(props.accounts || []).length})</h3>
-                  <p>{L('Salin kredensial untuk dibagikan langsung kepada tim Anda.', 'Copy credentials to share directly with your team.')}</p>
-                </div>
-              </div>
 
               <table class="data-table">
                 <thead>
@@ -1752,7 +1649,6 @@ export default function Dashboard(props) {
                 </tbody>
               </table>
             </div>
-          </div>
         </Show>
 
         <Show when={adminView() === 'knowledge' && isSuperAdmin()}>
@@ -1781,6 +1677,139 @@ export default function Dashboard(props) {
         onClose={closeProjectModal}
         onSubmit={handleSaveProject}
       />
+      <Show when={showAccountModal()}>
+        <div class="modal-backdrop" onClick={handleCancelEditAccount}>
+          <div
+            class="modal-dialog"
+            style={{ 'max-width': '560px' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div class="modal-header">
+              <div>
+                <h2>
+                  {editingAccountId()
+                    ? L('Edit Kredensial Akun', 'Edit Account Credentials')
+                    : L('Buat Kredensial Baru', 'Create New Credentials')}
+                </h2>
+                <p class="modal-subtitle">
+                  {editingAccountId()
+                    ? L('Perbarui data nama, email, password, atau level otoritas akun.', 'Update name, email, password, or access role.')
+                    : L('Akun yang dibuat bisa langsung login di halaman utama.', 'Created accounts can immediately sign in from the Agent Portal.')}
+                </p>
+              </div>
+              <button
+                type="button"
+                class="btn-close"
+                onClick={handleCancelEditAccount}
+                aria-label={L('Tutup Modal', 'Close Modal')}
+              >
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <line x1="18" y1="6" x2="6" y2="18"></line>
+                  <line x1="6" y1="6" x2="18" y2="18"></line>
+                </svg>
+              </button>
+            </div>
+
+            <form onSubmit={handleCreateAccount} class="modal-body scrollable-body credential-form">
+              <div class="input-group">
+                <label>{L('Nama Lengkap Admin / Agent', 'Full Name (Admin / Agent)')}</label>
+                <input
+                  type="text"
+                  placeholder={L('Cth: Budi Santoso', 'e.g. Budi Santoso')}
+                  value={newAccountForm.name}
+                  onInput={(e) => setNewAccountForm('name', e.currentTarget.value)}
+                  required
+                />
+              </div>
+
+              <div class="input-group">
+                <label>{L('Jabatan / Divisi', 'Title / Department')}</label>
+                <input
+                  type="text"
+                  placeholder={L('Cth: Senior Marketing Agent', 'e.g. Senior Marketing Agent')}
+                  value={newAccountForm.title}
+                  onInput={(e) => setNewAccountForm('title', e.currentTarget.value)}
+                />
+              </div>
+
+              <div class="input-group">
+                <label>{L('Email Login', 'Login Email')}</label>
+                <input
+                  type="email"
+                  placeholder="budi@jakurban.com"
+                  value={newAccountForm.email}
+                  onInput={(e) => setNewAccountForm('email', e.currentTarget.value)}
+                  required
+                />
+              </div>
+
+              <div class="input-group">
+                <label>{L('Nomor WhatsApp Agent (Untuk URL Referral Unik)', 'Agent WhatsApp Number (For Unique Referral URL)')}</label>
+                <input
+                  type="text"
+                  placeholder={L('Cth: 081234567890', 'e.g. 081234567890')}
+                  value={newAccountForm.phone}
+                  onInput={(e) => setNewAccountForm('phone', e.currentTarget.value)}
+                  required
+                />
+              </div>
+
+              <div class="input-group">
+                <label>{L('Password Login', 'Login Password')}</label>
+                <div class="password-generator-row">
+                  <input
+                    type="text"
+                    placeholder={
+                      editingAccountId()
+                        ? L('Kosongkan jika tidak ingin mengubah password', 'Leave blank to keep current password')
+                        : L('Masukkan atau generate password', 'Enter or generate a password')
+                    }
+                    value={newAccountForm.password}
+                    onInput={(e) => setNewAccountForm('password', e.currentTarget.value)}
+                    required={!editingAccountId()}
+                  />
+                  <button
+                    type="button"
+                    class="btn-secondary"
+                    onClick={generateRandomPassword}
+                  >
+                    Generate
+                  </button>
+                </div>
+              </div>
+
+              <div class="input-group">
+                <label>{L('Level Otoritas (Role)', 'Access Role')}</label>
+                <select
+                  value={newAccountForm.role}
+                  onChange={(e) => setNewAccountForm('role', e.currentTarget.value)}
+                >
+                  <option value="ADMIN">
+                    {L('ADMIN / AGENT (Kelola Proyek, Unit & Lihat Log)', 'ADMIN / AGENT (Manage Projects, Units & View Logs)')}
+                  </option>
+                  <option value="SUPER_ADMIN">
+                    {L('SUPER ADMIN (Akses Penuh + Kelola Tim)', 'SUPER ADMIN (Full Access + Team & AI Management)')}
+                  </option>
+                </select>
+              </div>
+
+              <div class="modal-footer">
+                <button type="button" class="btn-ghost" onClick={handleCancelEditAccount}>
+                  {L('Batal', 'Cancel')}
+                </button>
+                <button type="submit" class="btn-primary">
+                  <Show
+                    when={editingAccountId()}
+                    fallback={<><SvgIcon.Plus /> {L('Aktifkan Kredensial Akun', 'Activate Account')}</>}
+                  >
+                    <SvgIcon.Edit /> {L('Simpan Perubahan', 'Save Changes')}
+                  </Show>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </Show>
     </div>
   );
 }
