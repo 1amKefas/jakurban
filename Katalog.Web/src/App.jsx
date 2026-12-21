@@ -355,7 +355,7 @@ function App() {
     if (targetView === 'unit-detail' && propId && unitId) {
       return `#unit/${encodeURIComponent(propId)}/${encodeURIComponent(unitId)}`;
     }
-    if (targetView === 'dashboard') return '#dashboard';
+    if (targetView === 'dashboard') return `${window.location.pathname}#dashboard`;
     if (targetView === 'chatbot') return '#chatbot';
     return window.location.pathname + window.location.search;
   };
@@ -464,6 +464,9 @@ function App() {
     apiService.initExchangeRates();
 
     // Prioritaskan deep-link dari URL hash (#detail/..., #unit/.../..., #chatbot, #dashboard) jika ada
+    const urlParams = new URLSearchParams(window.location.search);
+    const hasAgentParam = Boolean((urlParams.get('agent') || urlParams.get('ref') || '').trim());
+
     const hashRoute = parseUrlHash();
     if (hashRoute) {
       if (hashRoute.view === 'chatbot') {
@@ -477,6 +480,8 @@ function App() {
           hashRoute.view === 'dashboard' && !isAdmin() ? 'catalog' : hashRoute.view;
         setViewStorage(targetHashView);
       }
+    } else if (hasAgentParam || !window.location.hash) {
+      setViewStorage('catalog');
     }
 
     const initialView = view();
@@ -843,6 +848,7 @@ function App() {
         },
         loggedInAccount
       );
+      try { localStorage.removeItem('jakurban_active_agent_ref'); } catch {}
       setView('dashboard');
     } catch (err) {
       if (err.status === 401) {
