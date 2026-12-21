@@ -334,9 +334,23 @@ const calcCarportRange = (unitsList = [], fallbackVal = 0) => {
   return fb > 0 ? `${fb}` : '';
 };
 
+const R2_DEV_PUBLIC_PREFIX = /^https:\/\/pub-[a-z0-9]+\.r2\.dev\//i;
+const SAFE_MEDIA_PROXY_BASE = 'https://jakurban.pages.dev/media/';
+
+export const normalizeMediaUrl = (rawUrl = '') => {
+  const url = String(rawUrl || '').trim();
+  if (!url) return '';
+  if (R2_DEV_PUBLIC_PREFIX.test(url)) {
+    return url.replace(R2_DEV_PUBLIC_PREFIX, SAFE_MEDIA_PROXY_BASE);
+  }
+  return url;
+};
+
 const extractPhotos = (p, fallback = []) => {
-  if (Array.isArray(p.photos) && p.photos.length > 0) return p.photos;
-  if (p.img) return [p.img];
+  if (Array.isArray(p.photos) && p.photos.length > 0) {
+    return p.photos.map(normalizeMediaUrl).filter(Boolean);
+  }
+  if (p.img) return [normalizeMediaUrl(p.img)];
   return fallback;
 };
 
@@ -456,7 +470,8 @@ export const formatProjectForApi = (p) => {
 };
 
 export const normalizeProjectFromApi = (p) => {
-  const photos = p.photos || p.Photos || (p.img || p.Img ? [p.img || p.Img] : []);
+  const rawPhotos = p.photos || p.Photos || (p.img || p.Img ? [p.img || p.Img] : []);
+  const photos = rawPhotos.map(normalizeMediaUrl).filter(Boolean);
   const rawUnits = p.properties || p.Properties || p.units || p.Units || [];
 
   const units = rawUnits.map((u) => {
@@ -477,7 +492,7 @@ export const normalizeProjectFromApi = (p) => {
       carport: carportMatch ? Number(carportMatch[1]) : Number(u.carport ?? 0),
       status: u.status ?? u.Status ?? 'Tersedia',
       description: u.description ?? u.Description ?? '',
-      photos: u.photos ?? u.Photos ?? [],
+      photos: (u.photos ?? u.Photos ?? []).map(normalizeMediaUrl).filter(Boolean),
       videos: []
     };
   });

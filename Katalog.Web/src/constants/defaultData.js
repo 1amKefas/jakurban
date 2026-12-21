@@ -1,7 +1,7 @@
 import { isEn, t } from '../utils/i18n';
 
 const BASE_DEFAULT_UNSPLASH =
-  '[https://images.unsplash.com/photo-1600585154340-be6161a56a0c?auto=format&fit=crop&q=80](https://images.unsplash.com/photo-1600585154340-be6161a56a0c?auto=format&fit=crop&q=80)';
+  'https://images.unsplash.com/photo-1600585154340-be6161a56a0c?auto=format&fit=crop&q=80';
 
 export const DEFAULT_COVER_IMG = `${BASE_DEFAULT_UNSPLASH}&w=600`;
 export const DEFAULT_THUMB_IMG = `${BASE_DEFAULT_UNSPLASH}&w=200`;
